@@ -399,4 +399,171 @@ namespace MonkeFlightMod
 
         private Transform FindTransform(string memberName)
         {
-            Type taggerType = FindType
+            Type taggerType = FindType("GorillaTagger");
+            if (taggerType == null) return null;
+            object tagger = ReadStatic(taggerType, "Instance");
+            if (tagger == null) return null;
+            return ReadMember(tagger, memberName) as Transform;
+        }
+
+        private Transform GetPlayerRoot()
+        {
+            if (playerRoot != null) return playerRoot;
+            GetPlayerBody();
+            if (playerRoot == null && Camera.main != null && Camera.main.transform.root != null)
+            {
+                playerRoot = Camera.main.transform.root;
+            }
+            return playerRoot;
+        }
+
+        private Rigidbody GetPlayerBody()
+        {
+            if (playerBody != null) return playerBody;
+            if (Time.unscaledTime < nextPlayerLookup) return null;
+            nextPlayerLookup = Time.unscaledTime + 2f;
+
+            Type playerType = FindType("GorillaLocomotion.Player");
+            if (playerType == null) return null;
+            object player = ReadStatic(playerType, "Instance");
+            Component component = player as Component;
+            if (component == null) return null;
+
+            playerRoot = component.transform;
+            Collider bodyCollider = ReadMember(player, "bodyCollider") as Collider;
+            if (bodyCollider != null && bodyCollider.attachedRigidbody != null)
+                playerBody = bodyCollider.attachedRigidbody;
+            else
+                playerBody = component.GetComponent<Rigidbody>();
+            if (playerBody == null) playerBody = component.GetComponentInChildren<Rigidbody>();
+
+            if (!loggedPlayerFound && (playerRoot != null || playerBody != null))
+            {
+                loggedPlayerFound = true;
+                Logger.LogInfo("[MonkeFlightMod] Player localizado com sucesso! root=" + (playerRoot != null) + ", body=" + (playerBody != null));
+            }
+            return playerBody;
+        }
+
+        private object ReadStatic(Type type, string name)
+        {
+            try
+            {
+                FieldInfo field = type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                if (field != null) return field.GetValue(null);
+                PropertyInfo property = type.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                return property != null ? property.GetValue(null, null) : null;
+            }
+            catch (Exception ex) { Logger.LogDebug("Reflection read failed: " + ex.Message); return null; }
+        }
+
+        private object ReadMember(object instance, string name)
+        {
+            if (instance == null) return null;
+            try
+            {
+                Type type = instance.GetType();
+                string key = type.FullName + "." + name;
+                MemberInfo member;
+                if (!memberCache.TryGetValue(key, out member))
+                {
+                    member = (MemberInfo)type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                        ?? type.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    memberCache[key] = member;
+                }
+                FieldInfo field = member as FieldInfo;
+                if (field != null) return field.GetValue(instance);
+                PropertyInfo property = member as PropertyInfo;
+                return property != null ? property.GetValue(instance, null) : null;
+            }
+            catch (Exception ex) { Logger.LogDebug("Reflection member read failed: " + ex.Message); return null; }
+        }
+
+        private static Type FindType(string fullName)
+        {
+            Type type = Type.GetType(fullName + ", Assembly-CSharp");
+            if (type != null) return type;
+            Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
+            for (int i = 0; i < assemblies.Length; i++)
+            {
+                try { type = assemblies[i].GetType(fullName, false); if (type != null) return type; }
+                catch { }
+            }
+            return null;
+        }
+
+        private static bool ReadTrigger(InputDevice device)
+        {
+            if (!device.isValid) return false;
+            float value;
+            return device.TryGetFeatureValue(CommonUsages.trigger, out value) && value >= TriggerThreshold;
+        }
+
+        private static bool ReadPrimaryButton(InputDevice device)
+        {
+            if (!device.isValid) return false;
+            bool pressed;
+            return device.TryGetFeatureValue(CommonUsages.primaryButton, out pressed) && pressed;
+        }
+
+        private static Vector2 ReadAxis(InputDevice device)
+        {
+            if (!device.isValid) return Vector2.zero;
+            Vector2 value;
+            return device.TryGetFeatureValue(CommonUsages.primary2DAxis, out value) ? value : Vector2.zero;
+        }
+
+        private void ResetGameplayState()
+        {
+            StopFlight();
+            ClearPlatforms();
+            previousA = false;
+            previousLeftTrigger = false;
+            previousRightTrigger = false;
+            flyEnabled = false;
+            platformsEnabled = false;
+            wasdEnabled = false;
+            playerBody = null;
+            playerRoot = null;
+            nextPlayerLookup = 0f;
+            loggedPlayerFound = false;
+        }
+
+        private void StopFlight()
+        {
+            flightActive = false;
+            RestoreGravity();
+        }
+
+        private void RestoreGravity()
+        {
+            if (gravityCaptured && playerBody != null)
+                playerBody.useGravity = originalUseGravity;
+            gravityCaptured = false;
+        }
+
+        private void ClearPlatforms()
+        {
+            while (platforms.Count > 0)
+            {
+                GameObject item = platforms.Dequeue();
+                if (item != null) Destroy(item);
+            }
+        }
+
+        public override void OnDisable()
+        {
+            Logger.LogInfo("[MonkeFlightMod] OnDisable() chamado.");
+            privateRoomConfirmed = false;
+            ResetGameplayState();
+            base.OnDisable();
+        }
+
+        private void OnDestroy()
+        {
+            Logger.LogInfo("[MonkeFlightMod] OnDestroy() chamado.");
+            privateRoomConfirmed = false;
+            ResetGameplayState();
+        }
+    }
+}

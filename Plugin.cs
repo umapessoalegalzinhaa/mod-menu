@@ -32,6 +32,9 @@ namespace MonkeFlightMod
         private bool previousRightTrigger;
         private bool gravityCaptured;
         private bool originalUseGravity;
+        private bool loggedFirstUpdate;
+        private bool loggedFirstGui;
+
         private Rigidbody playerBody;
         private float nextPlayerLookup;
         private float nextHandLookup;
@@ -39,90 +42,138 @@ namespace MonkeFlightMod
         private Transform rightHand;
         private readonly Queue<GameObject> platforms = new Queue<GameObject>();
         private readonly Dictionary<string, MemberInfo> memberCache = new Dictionary<string, MemberInfo>();
-        private Rect windowRect = new Rect(18f, 18f, 300f, 300f);
+        private Rect windowRect = new Rect(18f, 18f, 320f, 320f);
 
         private void Awake()
         {
-            Logger.LogInfo("Monke Flight Mod 1.1.0 starting.");
-            Logger.LogInfo("GorillaLibrary dependency resolved; no Utilla assembly is referenced.");
-            Logger.LogInfo("Movement abilities are locked until the user confirms a private modded room in the F3 menu.");
+            Logger.LogInfo("[MonkeFlightMod] Awake() iniciado - Plugin carregado pelo BepInEx 5.");
+            Logger.LogInfo("[MonkeFlightMod] Dependencia dev.gorillalibrary declarada; Utilla nao e utilizado.");
+            Logger.LogInfo("[MonkeFlightMod] Pressione F3 para abrir/fechar o menu. Habilidades bloqueadas ate confirmar sala privada.");
+        }
+
+        private void Start()
+        {
+            Logger.LogInfo("[MonkeFlightMod] Start() concluido.");
         }
 
         private void Update()
         {
-            if (Input.GetKeyDown(KeyCode.F3))
-                menuOpen = !menuOpen;
-
-            if (!privateRoomConfirmed)
+            if (!loggedFirstUpdate)
             {
-                ResetGameplayState();
-                return;
+                loggedFirstUpdate = true;
+                Logger.LogInfo("[MonkeFlightMod] Primeiro Update() executado com sucesso.");
             }
 
-            UpdateHandCache();
-            InputDevice left = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
-            InputDevice right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
-
-            bool leftTrigger = ReadTrigger(left);
-            bool rightTrigger = ReadTrigger(right);
-
-            if (platformsEnabled)
+            try
             {
-                if (leftTrigger && !previousLeftTrigger) CreatePlatform(leftHand, "Left");
-                if (rightTrigger && !previousRightTrigger) CreatePlatform(rightHand, "Right");
+                if (Input.GetKeyDown(KeyCode.F3))
+                {
+                    menuOpen = !menuOpen;
+                    Logger.LogInfo("[MonkeFlightMod] Tecla F3 detectada! menuOpen agora = " + menuOpen);
+                }
+
+                if (!privateRoomConfirmed)
+                {
+                    ResetGameplayState();
+                    return;
+                }
+
+                UpdateHandCache();
+                InputDevice left = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
+                InputDevice right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+
+                bool leftTrigger = ReadTrigger(left);
+                bool rightTrigger = ReadTrigger(right);
+
+                if (platformsEnabled)
+                {
+                    if (leftTrigger && !previousLeftTrigger) CreatePlatform(leftHand, "Left");
+                    if (rightTrigger && !previousRightTrigger) CreatePlatform(rightHand, "Right");
+                }
+                previousLeftTrigger = leftTrigger;
+                previousRightTrigger = rightTrigger;
+
+                bool aPressed = ReadPrimaryButton(right);
+                if (flyEnabled && aPressed && !previousA)
+                {
+                    flightActive = !flightActive;
+                    Logger.LogInfo("[MonkeFlightMod] Botao A (controle direito) pressionado. flightActive = " + flightActive);
+                }
+                previousA = aPressed;
+
+                if (flightActive && flyEnabled)
+                    ApplyFlight(left, right);
+                else
+                    RestoreGravity();
+
+                if (wasdEnabled)
+                    ApplyWasd();
             }
-            previousLeftTrigger = leftTrigger;
-            previousRightTrigger = rightTrigger;
-
-            bool aPressed = ReadPrimaryButton(right);
-            if (flyEnabled && aPressed && !previousA)
-                flightActive = !flightActive;
-            previousA = aPressed;
-
-            if (flightActive && flyEnabled)
-                ApplyFlight(left, right);
-            else
-                RestoreGravity();
-
-            if (wasdEnabled)
-                ApplyWasd();
+            catch (Exception ex)
+            {
+                Logger.LogError("[MonkeFlightMod] Erro durante Update(): " + ex);
+            }
         }
 
         private void OnGUI()
         {
             if (!menuOpen) return;
-            windowRect = GUI.Window(741203, windowRect, DrawMenu, "MONKE FLIGHT + PLATFORMS");
+
+            if (!loggedFirstGui)
+            {
+                loggedFirstGui = true;
+                Logger.LogInfo("[MonkeFlightMod] OnGUI() desenhando janela do menu.");
+            }
+
+            try
+            {
+                windowRect = GUI.Window(741203, windowRect, DrawMenu, "MONKE FLIGHT + PLATFORMS");
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("[MonkeFlightMod] Erro durante OnGUI(): " + ex);
+            }
         }
 
         private void DrawMenu(int id)
         {
             GUILayout.BeginVertical();
-            GUILayout.Label("F3: show / hide menu");
+            GUILayout.Label("F3: mostrar / ocultar menu");
             GUILayout.Space(4f);
-            GUILayout.Label("SAFETY: use only in your own private modded room.");
-            privateRoomConfirmed = GUILayout.Toggle(privateRoomConfirmed, "I confirm this is my private modded room");
+            GUILayout.Label("AVISO: use apenas em sala privada com mods.");
+            bool newConfirmed = GUILayout.Toggle(privateRoomConfirmed, "Confirmo que estou em sala privada com mods");
+            if (newConfirmed != privateRoomConfirmed)
+            {
+                privateRoomConfirmed = newConfirmed;
+                Logger.LogInfo("[MonkeFlightMod] Confirmacao de sala privada alterada para: " + privateRoomConfirmed);
+            }
             GUILayout.Space(6f);
 
             GUI.enabled = privateRoomConfirmed;
-            if (GUILayout.Button("Fly: " + (flyEnabled ? "ON" : "OFF")))
+            if (GUILayout.Button("Fly (Botao A): " + (flyEnabled ? "ON" : "OFF")))
             {
                 flyEnabled = !flyEnabled;
                 if (!flyEnabled) StopFlight();
+                Logger.LogInfo("[MonkeFlightMod] Fly toggled: " + flyEnabled);
             }
-            if (GUILayout.Button("Platforms: " + (platformsEnabled ? "ON" : "OFF")))
+            if (GUILayout.Button("Plataformas (Trigger): " + (platformsEnabled ? "ON" : "OFF")))
             {
                 platformsEnabled = !platformsEnabled;
                 if (!platformsEnabled) ClearPlatforms();
+                Logger.LogInfo("[MonkeFlightMod] Plataformas toggled: " + platformsEnabled);
             }
-            if (GUILayout.Button("WASD: " + (wasdEnabled ? "ON" : "OFF")))
+            if (GUILayout.Button("WASD (Teclado): " + (wasdEnabled ? "ON" : "OFF")))
+            {
                 wasdEnabled = !wasdEnabled;
+                Logger.LogInfo("[MonkeFlightMod] WASD toggled: " + wasdEnabled);
+            }
             GUI.enabled = true;
 
             GUILayout.Space(5f);
-            GUILayout.Label("Fly: press A on the right controller to toggle.");
-            GUILayout.Label("Platforms: press either hand trigger.");
-            GUILayout.Label("WASD: desktop keyboard movement.");
-            GUILayout.Label("Press the room confirmation off to stop all abilities.");
+            GUILayout.Label("Fly: botao A (direito) + analogicos.");
+            GUILayout.Label("Plataformas: gatilho (Trigger) esq/dir.");
+            GUILayout.Label("WASD: movimentacao no teclado.");
+            GUILayout.Label("Desmarque a sala privada para parar tudo.");
             GUILayout.EndVertical();
             GUI.DragWindow();
         }
@@ -202,7 +253,7 @@ namespace MonkeFlightMod
                 }
                 catch (Exception ex)
                 {
-                    Logger.LogWarning("Platform material setup failed; using the default material: " + ex.Message);
+                    Logger.LogWarning("[MonkeFlightMod] Falha ao configurar material da plataforma: " + ex.Message);
                 }
             }
             platforms.Enqueue(platform);
@@ -355,6 +406,7 @@ namespace MonkeFlightMod
 
         public override void OnDisable()
         {
+            Logger.LogInfo("[MonkeFlightMod] OnDisable() chamado.");
             privateRoomConfirmed = false;
             ResetGameplayState();
             base.OnDisable();
@@ -362,6 +414,7 @@ namespace MonkeFlightMod
 
         private void OnDestroy()
         {
+            Logger.LogInfo("[MonkeFlightMod] OnDestroy() chamado.");
             privateRoomConfirmed = false;
             ResetGameplayState();
         }

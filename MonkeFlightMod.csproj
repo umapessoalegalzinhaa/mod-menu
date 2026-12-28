@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- GorillaLibrary's Utilla-compatibility reference currently targets netstandard2.1. -->
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>MonkeFlightMod</AssemblyName>
+    <RootNamespace>MonkeFlightMod</RootNamespace>
+    <Version>1.0.0</Version>
+    <Configurations>Debug;Release</Configurations>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+
+    <!-- Keep the output path expected by the existing build.yml unchanged. -->
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath>bin\$(Configuration)\netstandard2.0\</OutputPath>
+  </PropertyGroup>
+
+  <!--
+    The existing workflow downloads Utilla.dll as a compile-time compatibility
+    reference for the legacy [ModdedGamemode] attributes. GorillaLibrary provides
+    backwards compatibility for these attributes at runtime; this plugin does not
+    declare a hard runtime dependency on Utilla.
+  -->
+  <ItemGroup>
+    <Reference Include="BepInEx">
+      <HintPath>Libs/BepInEx.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Utilla">
+      <HintPath>Libs/Utilla.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+
+    <!-- Unity facade plus the Unity modules directly used by Plugin.cs. -->
+    <Reference Include="UnityEngine">
+      <HintPath>Libs/UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>Libs/UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.PhysicsModule">
+      <HintPath>Libs/UnityEngine.PhysicsModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.IMGUIModule">
+      <HintPath>Libs/UnityEngine.IMGUIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.InputLegacyModule">
+      <HintPath>Libs/UnityEngine.InputLegacyModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.XRModule">
+      <HintPath>Libs/UnityEngine.XRModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

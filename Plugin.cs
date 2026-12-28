@@ -15,10 +15,10 @@ namespace MonkeFlightMod
         private const string PluginGuid = "com.example.monkeflight";
         private const string PluginName = "Monke Flight + Platforms";
         private const string PluginVersion = "1.1.0";
-        private const float TriggerThreshold = 0.72f;
-        private const float FlightSpeed = 5.5f;
-        private const float WasdSpeed = 6.0f;
-        private const float CameraLookSensitivity = 0.18f;
+        private const float TriggerThreshold = 0.65f;
+        private const float FlightSpeed = 7.5f;
+        private const float WasdSpeed = 6.5f;
+        private const float CameraLookSensitivity = 0.2f;
         private const float KeyTurnSpeed = 110f;
         private const int MaxPlatforms = 16;
         private const float PlatformLifetime = 12f;
@@ -37,6 +37,7 @@ namespace MonkeFlightMod
         private bool loggedFirstUpdate;
         private bool loggedFirstGui;
         private bool loggedPlayerFound;
+        private bool loggedHandsFound;
 
         private float camYaw;
         private float camPitch;
@@ -51,7 +52,7 @@ namespace MonkeFlightMod
         private readonly Queue<GameObject> platforms = new Queue<GameObject>();
         private readonly Dictionary<string, MemberInfo> memberCache = new Dictionary<string, MemberInfo>();
 
-        private Rect windowRect = new Rect(30f, 30f, 460f, 440f);
+        private Rect windowRect = new Rect(30f, 30f, 480f, 500f);
 
         private bool inputSystemChecked;
         private PropertyInfo keyboardCurrentProp;
@@ -65,7 +66,9 @@ namespace MonkeFlightMod
         private PropertyInfo eKeyProp;
         private PropertyInfo spaceKeyProp;
         private PropertyInfo leftCtrlKeyProp;
+        private PropertyInfo leftButtonProp;
         private PropertyInfo rightButtonProp;
+        private PropertyInfo positionProp;
         private PropertyInfo deltaProp;
         private PropertyInfo wasPressedThisFrameProp;
         private PropertyInfo isPressedProp;
@@ -96,14 +99,19 @@ namespace MonkeFlightMod
                 if (IsF3PressedThisFrame())
                 {
                     menuOpen = !menuOpen;
-                    UpdateCursorForMenu();
                     Logger.LogInfo("[MonkeFlightMod] Tecla F3 detectada! menuOpen agora = " + menuOpen);
                 }
 
-                if (menuOpen && (!Cursor.visible || Cursor.lockState != CursorLockMode.None))
+                if (menuOpen)
                 {
                     Cursor.lockState = CursorLockMode.None;
                     Cursor.visible = true;
+
+                    if (IsLeftMousePressedThisFrame())
+                    {
+                        Vector2 mousePos = GetGuiMousePosition();
+                        HandleMenuClickFallback(mousePos);
+                    }
                 }
 
                 if (!privateRoomConfirmed)
@@ -116,13 +124,13 @@ namespace MonkeFlightMod
                 InputDevice left = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
                 InputDevice right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
 
-                bool leftTrigger = ReadTrigger(left);
-                bool rightTrigger = ReadTrigger(right);
+                bool leftTrigger = ReadTrigger(left, leftHand);
+                bool rightTrigger = ReadTrigger(right, rightHand);
 
                 if (platformsEnabled)
                 {
-                    if (leftTrigger && !previousLeftTrigger) CreatePlatform(leftHand, "Left");
-                    if (rightTrigger && !previousRightTrigger) CreatePlatform(rightHand, "Right");
+                    if (leftTrigger && !previousLeftTrigger) CreatePlatform(leftHand, left, XRNode.LeftHand, "Left");
+                    if (rightTrigger && !previousRightTrigger) CreatePlatform(rightHand, right, XRNode.RightHand, "Right");
                 }
                 previousLeftTrigger = leftTrigger;
                 previousRightTrigger = rightTrigger;
@@ -149,12 +157,75 @@ namespace MonkeFlightMod
             }
         }
 
-        private void UpdateCursorForMenu()
+        private void HandleMenuClickFallback(Vector2 guiPos)
         {
-            if (menuOpen)
+            if (!windowRect.Contains(guiPos)) return;
+
+            float localX = guiPos.x - windowRect.x;
+            float localY = guiPos.y - windowRect.y;
+            Logger.LogInfo("[MonkeFlightMod] Clique detectado dentro da janela em (" + localX.ToString("F0") + ", " + localY.ToString("F0") + ").");
+
+            // Areas aproximadas dos controles principais caso o IMGUI perca foco
+            if (localY >= 100f && localY <= 136f)
             {
-                Cursor.lockState = CursorLockMode.None;
-                Cursor.visible = true;
+                privateRoomConfirmed = !privateRoomConfirmed;
+                Logger.LogInfo("[MonkeFlightMod] Toggle sala privada via clique: " + privateRoomConfirmed);
+                return;
+            }
+
+            if (!privateRoomConfirmed) return;
+
+            if (localY >= 145f && localY <= 188f)
+            {
+                flyEnabled = !flyEnabled;
+                if (!flyEnabled) StopFlight();
+                Logger.LogInfo("[MonkeFlightMod] Fly alterado via clique: " + flyEnabled);
+            }
+            else if (localY >= 192f && localY <= 235f)
+            {
+                platformsEnabled = !platformsEnabled;
+                if (!platformsEnabled) ClearPlatforms();
+                Logger.LogInfo("[MonkeFlightMod] Plataformas alterado via clique: " + platformsEnabled);
+            }
+            else if (localY >= 239f && localY <= 282f)
+            {
+                wasdEnabled = !wasdEnabled;
+                cameraAnglesInitialized = false;
+                Logger.LogInfo("[MonkeFlightMod] WASD alterado via clique: " + wasdEnabled);
+            }
+            else if (localY >= 286f && localY <= 329f)
+            {
+                DisconnectLobby();
+            }
+        }
+
+        private void DisconnectLobby()
+        {
+            Logger.LogInfo("[MonkeFlightMod] Tentando desconectar do lobby...");
+            try
+            {
+                Type photonNetworkType = FindType("Photon.Pun.PhotonNetwork");
+                if (photonNetworkType == null)
+                {
+                    photonNetworkType = FindType("PhotonNetwork");
+                }
+
+                if (photonNetworkType != null)
+                {
+                    MethodInfo disconnectMethod = photonNetworkType.GetMethod("Disconnect", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null);
+                    if (disconnectMethod != null)
+                    {
+                        disconnectMethod.Invoke(null, null);
+                        Logger.LogInfo("[MonkeFlightMod] PhotonNetwork.Disconnect() invocado com sucesso.");
+                        return;
+                    }
+                }
+
+                Logger.LogWarning("[MonkeFlightMod] Nao foi possivel encontrar PhotonNetwork.Disconnect().");
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("[MonkeFlightMod] Erro ao desconectar do lobby: " + ex.Message);
             }
         }
 
@@ -184,7 +255,9 @@ namespace MonkeFlightMod
                 if (mouseType != null)
                 {
                     mouseCurrentProp = mouseType.GetProperty("current", BindingFlags.Public | BindingFlags.Static);
+                    leftButtonProp = mouseType.GetProperty("leftButton", BindingFlags.Public | BindingFlags.Instance);
                     rightButtonProp = mouseType.GetProperty("rightButton", BindingFlags.Public | BindingFlags.Instance);
+                    positionProp = mouseType.GetProperty("position", BindingFlags.Public | BindingFlags.Instance);
                     deltaProp = mouseType.GetProperty("delta", BindingFlags.Public | BindingFlags.Instance);
                 }
 
@@ -225,6 +298,49 @@ namespace MonkeFlightMod
 
             if (wasPressedThisFrameProp == null) return false;
             return (bool)wasPressedThisFrameProp.GetValue(f3Key, null);
+        }
+
+        private bool IsLeftMousePressedThisFrame()
+        {
+            object mouse = GetCurrentMouse();
+            if (mouse == null || leftButtonProp == null) return false;
+
+            object btn = leftButtonProp.GetValue(mouse, null);
+            if (btn == null) return false;
+
+            if (wasPressedThisFrameProp == null)
+            {
+                wasPressedThisFrameProp = btn.GetType().GetProperty("wasPressedThisFrame", BindingFlags.Public | BindingFlags.Instance);
+            }
+
+            if (wasPressedThisFrameProp == null) return false;
+            return (bool)wasPressedThisFrameProp.GetValue(btn, null);
+        }
+
+        private Vector2 GetGuiMousePosition()
+        {
+            object mouse = GetCurrentMouse();
+            if (mouse != null && positionProp != null)
+            {
+                object posControl = positionProp.GetValue(mouse, null);
+                if (posControl != null)
+                {
+                    if (readVector2Method == null)
+                    {
+                        readVector2Method = posControl.GetType().GetMethod("ReadValue", BindingFlags.Public | BindingFlags.Instance);
+                    }
+                    if (readVector2Method != null)
+                    {
+                        object val = readVector2Method.Invoke(posControl, null);
+                        if (val is Vector2)
+                        {
+                            Vector2 v = (Vector2)val;
+                            return new Vector2(v.x, Screen.height - v.y);
+                        }
+                    }
+                }
+            }
+            return Vector2.zero;
         }
 
         private bool IsKeyPressed(PropertyInfo keyProp)
@@ -355,6 +471,11 @@ namespace MonkeFlightMod
                 cameraAnglesInitialized = false;
                 Logger.LogInfo("[MonkeFlightMod] WASD toggled: " + wasdEnabled);
             }
+            GUILayout.Space(4f);
+            if (GUILayout.Button("Disconnect Lobby", buttonStyle))
+            {
+                DisconnectLobby();
+            }
             GUI.enabled = true;
 
             GUILayout.Space(10f);
@@ -367,19 +488,23 @@ namespace MonkeFlightMod
 
         private void ApplyFlight(InputDevice left, InputDevice right)
         {
+            Transform root = GetPlayerRoot();
             Rigidbody body = GetPlayerBody();
-            if (body == null) return;
+            if (root == null && body == null) return;
 
-            if (!gravityCaptured)
+            if (body != null)
             {
-                originalUseGravity = body.useGravity;
-                gravityCaptured = true;
+                if (!gravityCaptured)
+                {
+                    originalUseGravity = body.useGravity;
+                    gravityCaptured = true;
+                }
+                body.useGravity = false;
             }
-            body.useGravity = false;
 
             Vector2 leftAxis = ReadAxis(left);
             Vector2 rightAxis = ReadAxis(right);
-            Transform cameraTransform = Camera.main != null ? Camera.main.transform : null;
+            Transform cameraTransform = Camera.main != null ? Camera.main.transform : root;
             Vector3 forward = cameraTransform != null ? cameraTransform.forward : Vector3.forward;
             Vector3 rightVector = cameraTransform != null ? cameraTransform.right : Vector3.right;
             forward.y = 0f;
@@ -387,10 +512,23 @@ namespace MonkeFlightMod
             if (forward.sqrMagnitude > 0.001f) forward.Normalize();
             if (rightVector.sqrMagnitude > 0.001f) rightVector.Normalize();
 
-            Vector3 horizontal = forward * leftAxis.y + rightVector * leftAxis.x;
-            Vector3 vertical = Vector3.up * rightAxis.y;
-            Vector3 velocity = (horizontal + vertical) * FlightSpeed;
-            body.velocity = Vector3.ClampMagnitude(velocity, FlightSpeed);
+            Vector3 moveDir = forward * leftAxis.y + rightVector * leftAxis.x + Vector3.up * rightAxis.y;
+            if (moveDir.sqrMagnitude > 0.001f)
+            {
+                Vector3 clamped = Vector3.ClampMagnitude(moveDir, 1f);
+                if (root != null)
+                {
+                    root.position += clamped * (FlightSpeed * Time.deltaTime);
+                }
+                if (body != null)
+                {
+                    body.velocity = clamped * FlightSpeed;
+                }
+            }
+            else if (body != null)
+            {
+                body.velocity = Vector3.zero;
+            }
         }
 
         private void ApplyWasdAndCamera()
@@ -471,12 +609,36 @@ namespace MonkeFlightMod
             }
         }
 
-        private void CreatePlatform(Transform hand, string side)
+        private void CreatePlatform(Transform hand, InputDevice device, XRNode node, string side)
         {
-            if (hand == null) return;
+            Vector3 spawnPos = Vector3.zero;
+            bool hasPos = false;
+
+            if (hand != null)
+            {
+                spawnPos = hand.position + Vector3.down * 0.16f;
+                hasPos = true;
+            }
+            else if (device.isValid)
+            {
+                Vector3 localPos;
+                if (device.TryGetFeatureValue(CommonUsages.devicePosition, out localPos))
+                {
+                    Transform origin = GetPlayerRoot();
+                    spawnPos = (origin != null ? origin.TransformPoint(localPos) : localPos) + Vector3.down * 0.16f;
+                    hasPos = true;
+                }
+            }
+
+            if (!hasPos)
+            {
+                Logger.LogWarning("[MonkeFlightMod] Nao foi possivel obter posicao da mao (" + side + ") para criar plataforma.");
+                return;
+            }
+
             GameObject platform = GameObject.CreatePrimitive(PrimitiveType.Cube);
             platform.name = "MonkeFlightPlatform_" + side;
-            platform.transform.position = hand.position + Vector3.down * 0.16f;
+            platform.transform.position = spawnPos;
             platform.transform.rotation = Quaternion.identity;
             platform.transform.localScale = new Vector3(0.38f, 0.075f, 0.38f);
             Renderer renderer = platform.GetComponent<Renderer>();
@@ -500,6 +662,7 @@ namespace MonkeFlightMod
             while (platforms.Count > MaxPlatforms)
                 Destroy(platforms.Dequeue());
             Destroy(platform, PlatformLifetime);
+            Logger.LogInfo("[MonkeFlightMod] Plataforma criada (" + side + ") em " + spawnPos);
         }
 
         private void UpdateHandCache()
@@ -508,6 +671,12 @@ namespace MonkeFlightMod
             nextHandLookup = Time.unscaledTime + 1f;
             leftHand = FindTransform("leftHandTransform");
             rightHand = FindTransform("rightHandTransform");
+
+            if (!loggedHandsFound && (leftHand != null || rightHand != null))
+            {
+                loggedHandsFound = true;
+                Logger.LogInfo("[MonkeFlightMod] Maos localizadas: left=" + (leftHand != null) + ", right=" + (rightHand != null));
+            }
         }
 
         private Transform FindTransform(string memberName)
@@ -605,11 +774,18 @@ namespace MonkeFlightMod
             return null;
         }
 
-        private static bool ReadTrigger(InputDevice device)
+        private static bool ReadTrigger(InputDevice device, Transform hand)
         {
-            if (!device.isValid) return false;
-            float value;
-            return device.TryGetFeatureValue(CommonUsages.trigger, out value) && value >= TriggerThreshold;
+            if (device.isValid)
+            {
+                float value;
+                if (device.TryGetFeatureValue(CommonUsages.trigger, out value) && value >= TriggerThreshold)
+                    return true;
+                bool pressed;
+                if (device.TryGetFeatureValue(CommonUsages.triggerButton, out pressed) && pressed)
+                    return true;
+            }
+            return false;
         }
 
         private static bool ReadPrimaryButton(InputDevice device)

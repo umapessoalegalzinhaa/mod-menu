@@ -47,7 +47,6 @@ namespace MonkeFlightMod
 
         private Rect windowRect = new Rect(30f, 30f, 460f, 430f);
 
-        // Cache do novo Unity Input System (Keyboard.current) via Reflection
         private bool inputSystemChecked;
         private PropertyInfo keyboardCurrentProp;
         private PropertyInfo f3KeyProp;
@@ -187,18 +186,217 @@ namespace MonkeFlightMod
         }
 
         private bool IsKeyPressed(PropertyInfo keyProp)
-{
-    object keyboard = GetCurrentKeyboard();
-    if (keyboard == null || keyProp == null) return false;
+        {
+            object keyboard = GetCurrentKeyboard();
+            if (keyboard == null || keyProp == null) return false;
 
-    object keyControl = keyProp.GetValue(keyboard, null);
-    if (keyControl == null) return false;
+            object keyControl = keyProp.GetValue(keyboard, null);
+            if (keyControl == null) return false;
 
-    if (isPressedProp == null)
-    {
-        isPressedProp = keyControl.GetType().GetProperty("isPressed", BindingFlags.Public | BindingFlags.Instance);
-    }
+            if (isPressedProp == null)
+            {
+                isPressedProp = keyControl.GetType().GetProperty("isPressed", BindingFlags.Public | BindingFlags.Instance);
+            }
 
-    if (isPressedProp == null) return false;
-    return (bool)isPressedProp.GetValue(keyControl, null);
-}
+            if (isPressedProp == null) return false;
+            return (bool)isPressedProp.GetValue(keyControl, null);
+        }
+
+        private void OnGUI()
+        {
+            if (!menuOpen) return;
+
+            if (!loggedFirstGui)
+            {
+                loggedFirstGui = true;
+                Logger.LogInfo("[MonkeFlightMod] OnGUI() desenhando janela do menu.");
+            }
+
+            try
+            {
+                GUIStyle windowStyle = new GUIStyle(GUI.skin.window);
+                windowStyle.fontSize = 18;
+                windowStyle.padding = new RectOffset(14, 14, 34, 14);
+
+                windowRect = GUI.Window(741203, windowRect, DrawMenu, "MONKE FLIGHT + PLATFORMS", windowStyle);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("[MonkeFlightMod] Erro durante OnGUI(): " + ex);
+            }
+        }
+
+        private void DrawMenu(int id)
+        {
+            GUIStyle labelStyle = new GUIStyle(GUI.skin.label);
+            labelStyle.fontSize = 16;
+            labelStyle.wordWrap = true;
+
+            GUIStyle toggleStyle = new GUIStyle(GUI.skin.toggle);
+            toggleStyle.fontSize = 16;
+            toggleStyle.wordWrap = true;
+
+            GUIStyle buttonStyle = new GUIStyle(GUI.skin.button);
+            buttonStyle.fontSize = 17;
+            buttonStyle.fixedHeight = 42f;
+
+            GUILayout.BeginVertical();
+            GUILayout.Label("F3: mostrar / ocultar menu", labelStyle);
+            GUILayout.Space(6f);
+            GUILayout.Label("AVISO: use apenas em sala privada com mods.", labelStyle);
+            GUILayout.Space(4f);
+
+            bool newConfirmed = GUILayout.Toggle(privateRoomConfirmed, " Confirmo que estou em sala privada com mods", toggleStyle);
+            if (newConfirmed != privateRoomConfirmed)
+            {
+                privateRoomConfirmed = newConfirmed;
+                Logger.LogInfo("[MonkeFlightMod] Confirmacao de sala privada alterada para: " + privateRoomConfirmed);
+            }
+            GUILayout.Space(10f);
+
+            GUI.enabled = privateRoomConfirmed;
+            if (GUILayout.Button("Fly (Botao A): " + (flyEnabled ? "ON" : "OFF"), buttonStyle))
+            {
+                flyEnabled = !flyEnabled;
+                if (!flyEnabled) StopFlight();
+                Logger.LogInfo("[MonkeFlightMod] Fly toggled: " + flyEnabled);
+            }
+            GUILayout.Space(4f);
+            if (GUILayout.Button("Plataformas (Trigger): " + (platformsEnabled ? "ON" : "OFF"), buttonStyle))
+            {
+                platformsEnabled = !platformsEnabled;
+                if (!platformsEnabled) ClearPlatforms();
+                Logger.LogInfo("[MonkeFlightMod] Plataformas toggled: " + platformsEnabled);
+            }
+            GUILayout.Space(4f);
+            if (GUILayout.Button("WASD (Teclado): " + (wasdEnabled ? "ON" : "OFF"), buttonStyle))
+            {
+                wasdEnabled = !wasdEnabled;
+                Logger.LogInfo("[MonkeFlightMod] WASD toggled: " + wasdEnabled);
+            }
+            GUI.enabled = true;
+
+            GUILayout.Space(10f);
+            GUILayout.Label("Fly: botao A (direito) + analogicos.", labelStyle);
+            GUILayout.Label("Plataformas: gatilho (Trigger) esq/dir.", labelStyle);
+            GUILayout.Label("WASD: W/A/S/D + Space (sobe) + Ctrl (desce).", labelStyle);
+            GUILayout.EndVertical();
+            GUI.DragWindow();
+        }
+
+        private void ApplyFlight(InputDevice left, InputDevice right)
+        {
+            Rigidbody body = GetPlayerBody();
+            if (body == null) return;
+
+            if (!gravityCaptured)
+            {
+                originalUseGravity = body.useGravity;
+                gravityCaptured = true;
+            }
+            body.useGravity = false;
+
+            Vector2 leftAxis = ReadAxis(left);
+            Vector2 rightAxis = ReadAxis(right);
+            Transform cameraTransform = Camera.main != null ? Camera.main.transform : null;
+            Vector3 forward = cameraTransform != null ? cameraTransform.forward : Vector3.forward;
+            Vector3 rightVector = cameraTransform != null ? cameraTransform.right : Vector3.right;
+            forward.y = 0f;
+            rightVector.y = 0f;
+            if (forward.sqrMagnitude > 0.001f) forward.Normalize();
+            if (rightVector.sqrMagnitude > 0.001f) rightVector.Normalize();
+
+            Vector3 horizontal = forward * leftAxis.y + rightVector * leftAxis.x;
+            Vector3 vertical = Vector3.up * rightAxis.y;
+            Vector3 velocity = (horizontal + vertical) * FlightSpeed;
+            body.velocity = Vector3.ClampMagnitude(velocity, FlightSpeed);
+        }
+
+        private void ApplyWasd()
+        {
+            Transform root = GetPlayerRoot();
+            Rigidbody body = GetPlayerBody();
+            if (root == null && body == null) return;
+
+            Transform view = Camera.main != null ? Camera.main.transform : null;
+            Vector3 forward = view != null ? view.forward : Vector3.forward;
+            Vector3 right = view != null ? view.right : Vector3.right;
+            forward.y = 0f;
+            right.y = 0f;
+            if (forward.sqrMagnitude > 0.001f) forward.Normalize();
+            if (right.sqrMagnitude > 0.001f) right.Normalize();
+
+            float x = 0f;
+            float z = 0f;
+            float y = 0f;
+            if (IsKeyPressed(aKeyProp)) x -= 1f;
+            if (IsKeyPressed(dKeyProp)) x += 1f;
+            if (IsKeyPressed(wKeyProp)) z += 1f;
+            if (IsKeyPressed(sKeyProp)) z -= 1f;
+            if (IsKeyPressed(spaceKeyProp)) y += 1f;
+            if (IsKeyPressed(leftCtrlKeyProp)) y -= 1f;
+
+            Vector3 direction = right * x + forward * z + Vector3.up * y;
+            if (direction.sqrMagnitude > 0.001f)
+            {
+                direction.Normalize();
+                Vector3 delta = direction * (WasdSpeed * Time.deltaTime);
+
+                if (root != null)
+                {
+                    root.position += delta;
+                }
+                else if (body != null)
+                {
+                    body.transform.position += delta;
+                }
+
+                if (body != null)
+                {
+                    body.velocity = Vector3.zero;
+                }
+            }
+        }
+
+        private void CreatePlatform(Transform hand, string side)
+        {
+            if (hand == null) return;
+            GameObject platform = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            platform.name = "MonkeFlightPlatform_" + side;
+            platform.transform.position = hand.position + Vector3.down * 0.16f;
+            platform.transform.rotation = Quaternion.identity;
+            platform.transform.localScale = new Vector3(0.38f, 0.075f, 0.38f);
+            Renderer renderer = platform.GetComponent<Renderer>();
+            if (renderer != null)
+            {
+                try
+                {
+                    Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+                    if (shader == null) shader = Shader.Find("Unlit/Color");
+                    if (shader != null) renderer.material = new Material(shader);
+                    renderer.material.color = side == "Left"
+                        ? new Color(0.2f, 0.75f, 1f, 1f)
+                        : new Color(1f, 0.55f, 0.2f, 1f);
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning("[MonkeFlightMod] Falha ao configurar material da plataforma: " + ex.Message);
+                }
+            }
+            platforms.Enqueue(platform);
+            while (platforms.Count > MaxPlatforms)
+                Destroy(platforms.Dequeue());
+            Destroy(platform, PlatformLifetime);
+        }
+
+        private void UpdateHandCache()
+        {
+            if (Time.unscaledTime < nextHandLookup && leftHand != null && rightHand != null) return;
+            nextHandLookup = Time.unscaledTime + 1f;
+            leftHand = FindTransform("leftHandTransform");
+            rightHand = FindTransform("rightHandTransform");
+        }
+
+        private Transform FindTransform(string memberName)
+        {
+            Type taggerType = FindType

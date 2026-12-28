@@ -14,14 +14,14 @@ namespace MonkeFlightMod
     {
         private const string PluginGuid = "com.example.monkeflight";
         private const string PluginName = "Monke Flight + Platforms";
-        private const string PluginVersion = "1.3.0";
+        private const string PluginVersion = "1.4.0";
         private const float TriggerThreshold = 0.65f;
         private const float FlightSpeed = 7.5f;
-        private const float PcFlightSpeed = 8.5f;
+        private const float PcFlightSpeed = 9.0f;
         private const float WasdSpeed = 6.5f;
         private const float SpeedBoostMultiplier = 1.6f;
-        private const float CameraLookSensitivity = 0.2f;
-        private const float KeyTurnSpeed = 110f;
+        private const float CameraLookSensitivity = 0.22f;
+        private const float KeyTurnSpeed = 120f;
         private const int MaxPlatforms = 16;
         private const float PlatformLifetime = 12f;
 
@@ -29,6 +29,7 @@ namespace MonkeFlightMod
         private bool privateRoomConfirmed;
         private bool flyEnabled;
         private bool pcFlyEnabled;
+        private bool noClipEnabled;
         private bool platformsEnabled;
         private bool wasdEnabled;
         private bool speedBoostEnabled;
@@ -44,6 +45,7 @@ namespace MonkeFlightMod
         private bool loggedFirstGui;
         private bool loggedPlayerFound;
         private bool loggedHandsFound;
+        private bool menuClickConsumedThisFrame;
 
         private float camYaw;
         private float camPitch;
@@ -57,8 +59,9 @@ namespace MonkeFlightMod
         private Transform rightHand;
         private readonly Queue<GameObject> platforms = new Queue<GameObject>();
         private readonly Dictionary<string, MemberInfo> memberCache = new Dictionary<string, MemberInfo>();
+        private readonly List<Collider> disabledColliders = new List<Collider>();
 
-        private Rect windowRect = new Rect(30f, 30f, 490f, 600f);
+        private Rect windowRect = new Rect(30f, 30f, 500f, 650f);
 
         private bool inputSystemChecked;
         private PropertyInfo keyboardCurrentProp;
@@ -101,6 +104,8 @@ namespace MonkeFlightMod
                 Logger.LogInfo("[MonkeFlightMod] Primeiro Update() executado com sucesso.");
             }
 
+            menuClickConsumedThisFrame = false;
+
             try
             {
                 if (IsF3PressedThisFrame())
@@ -114,10 +119,10 @@ namespace MonkeFlightMod
                     Cursor.lockState = CursorLockMode.None;
                     Cursor.visible = true;
 
-                    if (IsLeftMousePressedThisFrame())
+                    if (IsLeftMousePressedThisFrame() && !menuClickConsumedThisFrame)
                     {
                         Vector2 mousePos = GetGuiMousePosition();
-                        HandleMenuClickFallback(mousePos);
+                        HandleMenuClickOnce(mousePos);
                     }
                 }
 
@@ -127,6 +132,7 @@ namespace MonkeFlightMod
                     return;
                 }
 
+                UpdateNoClipState();
                 UpdateHandCache();
                 InputDevice left = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
                 InputDevice right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
@@ -163,7 +169,7 @@ namespace MonkeFlightMod
                     ApplyFlight(left, right);
                 else if (pcFlightActive && pcFlyEnabled)
                     ApplyPcFlight();
-                else
+                else if (!noClipEnabled)
                     RestoreGravity();
 
                 if (wasdEnabled && !(pcFlightActive && pcFlyEnabled))
@@ -178,18 +184,18 @@ namespace MonkeFlightMod
             }
         }
 
-        private void HandleMenuClickFallback(Vector2 guiPos)
+        private void HandleMenuClickOnce(Vector2 guiPos)
         {
             if (!windowRect.Contains(guiPos)) return;
 
-            float localX = guiPos.x - windowRect.x;
+            menuClickConsumedThisFrame = true;
             float localY = guiPos.y - windowRect.y;
-            Logger.LogInfo("[MonkeFlightMod] Clique detectado dentro da janela em (" + localX.ToString("F0") + ", " + localY.ToString("F0") + ").");
+            Logger.LogInfo("[MonkeFlightMod] Clique unico processado em localY=" + localY.ToString("F0"));
 
             if (localY >= 100f && localY <= 136f)
             {
                 privateRoomConfirmed = !privateRoomConfirmed;
-                Logger.LogInfo("[MonkeFlightMod] Toggle sala privada via clique: " + privateRoomConfirmed);
+                Logger.LogInfo("[MonkeFlightMod] Toggle sala privada: " + privateRoomConfirmed);
                 return;
             }
 
@@ -199,35 +205,96 @@ namespace MonkeFlightMod
             {
                 flyEnabled = !flyEnabled;
                 if (!flyEnabled) StopFlight();
-                Logger.LogInfo("[MonkeFlightMod] Fly alterado via clique: " + flyEnabled);
+                Logger.LogInfo("[MonkeFlightMod] Fly: " + flyEnabled);
             }
             else if (localY >= 192f && localY <= 235f)
             {
                 pcFlyEnabled = !pcFlyEnabled;
                 if (!pcFlyEnabled) StopPcFlight();
-                Logger.LogInfo("[MonkeFlightMod] Fly PC alterado via clique: " + pcFlyEnabled);
+                Logger.LogInfo("[MonkeFlightMod] Fly PC: " + pcFlyEnabled);
             }
             else if (localY >= 239f && localY <= 282f)
             {
-                platformsEnabled = !platformsEnabled;
-                if (!platformsEnabled) ClearPlatforms();
-                Logger.LogInfo("[MonkeFlightMod] Plataformas alterado via clique: " + platformsEnabled);
+                noClipEnabled = !noClipEnabled;
+                UpdateNoClipState();
+                Logger.LogInfo("[MonkeFlightMod] No Clip: " + noClipEnabled);
             }
             else if (localY >= 286f && localY <= 329f)
             {
-                wasdEnabled = !wasdEnabled;
-                cameraAnglesInitialized = false;
-                Logger.LogInfo("[MonkeFlightMod] WASD alterado via clique: " + wasdEnabled);
+                platformsEnabled = !platformsEnabled;
+                if (!platformsEnabled) ClearPlatforms();
+                Logger.LogInfo("[MonkeFlightMod] Plataformas: " + platformsEnabled);
             }
             else if (localY >= 333f && localY <= 376f)
             {
-                DisconnectLobby();
+                wasdEnabled = !wasdEnabled;
+                cameraAnglesInitialized = false;
+                Logger.LogInfo("[MonkeFlightMod] WASD: " + wasdEnabled);
             }
             else if (localY >= 380f && localY <= 423f)
             {
-                speedBoostEnabled = !speedBoostEnabled;
-                Logger.LogInfo("[MonkeFlightMod] Speed Boost alterado via clique: " + speedBoostEnabled);
+                DisconnectLobby();
             }
+            else if (localY >= 427f && localY <= 470f)
+            {
+                speedBoostEnabled = !speedBoostEnabled;
+                Logger.LogInfo("[MonkeFlightMod] Speed Boost: " + speedBoostEnabled);
+            }
+        }
+
+        private void UpdateNoClipState()
+        {
+            Transform root = GetPlayerRoot();
+            Rigidbody body = GetPlayerBody();
+
+            if (noClipEnabled)
+            {
+                if (body != null)
+                {
+                    if (!gravityCaptured)
+                    {
+                        originalUseGravity = body.useGravity;
+                        gravityCaptured = true;
+                    }
+                    body.useGravity = false;
+                    body.velocity = Vector3.zero;
+                    body.angularVelocity = Vector3.zero;
+                }
+
+                Transform target = root != null ? root : (body != null ? body.transform : null);
+                if (target != null && disabledColliders.Count == 0)
+                {
+                    Collider[] cols = target.GetComponentsInChildren<Collider>(true);
+                    for (int i = 0; i < cols.Length; i++)
+                    {
+                        if (cols[i] != null && cols[i].enabled)
+                        {
+                            cols[i].enabled = false;
+                            disabledColliders.Add(cols[i]);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                RestoreColliders();
+                if (!flightActive && !pcFlightActive)
+                {
+                    RestoreGravity();
+                }
+            }
+        }
+
+        private void RestoreColliders()
+        {
+            for (int i = 0; i < disabledColliders.Count; i++)
+            {
+                if (disabledColliders[i] != null)
+                {
+                    disabledColliders[i].enabled = true;
+                }
+            }
+            disabledColliders.Clear();
         }
 
         private void DisconnectLobby()
@@ -475,58 +542,72 @@ namespace MonkeFlightMod
             GUILayout.Space(4f);
 
             bool newConfirmed = GUILayout.Toggle(privateRoomConfirmed, " Confirmo que estou em sala privada com mods", toggleStyle);
-            if (newConfirmed != privateRoomConfirmed)
+            if (newConfirmed != privateRoomConfirmed && !menuClickConsumedThisFrame)
             {
                 privateRoomConfirmed = newConfirmed;
-                Logger.LogInfo("[MonkeFlightMod] Confirmacao de sala privada alterada para: " + privateRoomConfirmed);
+                menuClickConsumedThisFrame = true;
+                Logger.LogInfo("[MonkeFlightMod] Confirmacao de sala privada: " + privateRoomConfirmed);
             }
             GUILayout.Space(10f);
 
             GUI.enabled = privateRoomConfirmed;
-            if (GUILayout.Button("Fly (Botao A): " + (flyEnabled ? "ON" : "OFF"), buttonStyle))
+            if (GUILayout.Button("Fly (Botao A): " + (flyEnabled ? "ON" : "OFF"), buttonStyle) && !menuClickConsumedThisFrame)
             {
                 flyEnabled = !flyEnabled;
                 if (!flyEnabled) StopFlight();
+                menuClickConsumedThisFrame = true;
                 Logger.LogInfo("[MonkeFlightMod] Fly toggled: " + flyEnabled);
             }
             GUILayout.Space(4f);
-            if (GUILayout.Button("Fly PC (F / WASD): " + (pcFlyEnabled ? "ON" : "OFF"), buttonStyle))
+            if (GUILayout.Button("Fly PC (F / WASD): " + (pcFlyEnabled ? "ON" : "OFF"), buttonStyle) && !menuClickConsumedThisFrame)
             {
                 pcFlyEnabled = !pcFlyEnabled;
                 if (!pcFlyEnabled) StopPcFlight();
+                menuClickConsumedThisFrame = true;
                 Logger.LogInfo("[MonkeFlightMod] Fly PC toggled: " + pcFlyEnabled);
             }
             GUILayout.Space(4f);
-            if (GUILayout.Button("Plataformas (Trigger): " + (platformsEnabled ? "ON" : "OFF"), buttonStyle))
+            if (GUILayout.Button("No Clip: " + (noClipEnabled ? "ON" : "OFF"), buttonStyle) && !menuClickConsumedThisFrame)
+            {
+                noClipEnabled = !noClipEnabled;
+                UpdateNoClipState();
+                menuClickConsumedThisFrame = true;
+                Logger.LogInfo("[MonkeFlightMod] No Clip toggled: " + noClipEnabled);
+            }
+            GUILayout.Space(4f);
+            if (GUILayout.Button("Plataformas (Trigger): " + (platformsEnabled ? "ON" : "OFF"), buttonStyle) && !menuClickConsumedThisFrame)
             {
                 platformsEnabled = !platformsEnabled;
                 if (!platformsEnabled) ClearPlatforms();
+                menuClickConsumedThisFrame = true;
                 Logger.LogInfo("[MonkeFlightMod] Plataformas toggled: " + platformsEnabled);
             }
             GUILayout.Space(4f);
-            if (GUILayout.Button("WASD + Camera: " + (wasdEnabled ? "ON" : "OFF"), buttonStyle))
+            if (GUILayout.Button("WASD + Camera: " + (wasdEnabled ? "ON" : "OFF"), buttonStyle) && !menuClickConsumedThisFrame)
             {
                 wasdEnabled = !wasdEnabled;
                 cameraAnglesInitialized = false;
+                menuClickConsumedThisFrame = true;
                 Logger.LogInfo("[MonkeFlightMod] WASD toggled: " + wasdEnabled);
             }
             GUILayout.Space(4f);
-            if (GUILayout.Button("Disconnect Lobby", buttonStyle))
+            if (GUILayout.Button("Disconnect Lobby", buttonStyle) && !menuClickConsumedThisFrame)
             {
+                menuClickConsumedThisFrame = true;
                 DisconnectLobby();
             }
             GUILayout.Space(4f);
-            if (GUILayout.Button("Speed Boost: " + (speedBoostEnabled ? "ON" : "OFF"), buttonStyle))
+            if (GUILayout.Button("Speed Boost: " + (speedBoostEnabled ? "ON" : "OFF"), buttonStyle) && !menuClickConsumedThisFrame)
             {
                 speedBoostEnabled = !speedBoostEnabled;
+                menuClickConsumedThisFrame = true;
                 Logger.LogInfo("[MonkeFlightMod] Speed Boost toggled: " + speedBoostEnabled);
             }
             GUI.enabled = true;
 
             GUILayout.Space(10f);
-            GUILayout.Label("Fly VR: A (direito) + analogicos | Fly PC: F + WASD/Space/Ctrl.", labelStyle);
-            GUILayout.Label("Plataformas: gatilho (Trigger) esq/dir.", labelStyle);
-            GUILayout.Label("WASD: W/A/S/D | Girar: Q/E ou Botao Direito Mouse.", labelStyle);
+            GUILayout.Label("Fly PC: F alterna voo | W/A/S/D + Space/Ctrl.", labelStyle);
+            GUILayout.Label("No Clip: atravessa colisoes enquanto ON.", labelStyle);
             GUILayout.EndVertical();
             GUI.DragWindow();
         }
@@ -548,6 +629,7 @@ namespace MonkeFlightMod
                 }
                 body.useGravity = false;
                 body.velocity = Vector3.zero;
+                body.angularVelocity = Vector3.zero;
             }
 
             if (!cameraAnglesInitialized && view != null)
@@ -608,9 +690,10 @@ namespace MonkeFlightMod
                 {
                     root.position += delta;
                 }
-                else if (body != null)
+                if (body != null)
                 {
-                    body.transform.position += delta;
+                    body.position += delta;
+                    body.velocity = Vector3.zero;
                 }
             }
         }
@@ -991,6 +1074,8 @@ namespace MonkeFlightMod
         {
             StopFlight();
             StopPcFlight();
+            noClipEnabled = false;
+            RestoreColliders();
             ClearPlatforms();
             previousA = false;
             previousPcFlyKey = false;
@@ -1011,13 +1096,13 @@ namespace MonkeFlightMod
         private void StopFlight()
         {
             flightActive = false;
-            if (!pcFlightActive) RestoreGravity();
+            if (!pcFlightActive && !noClipEnabled) RestoreGravity();
         }
 
         private void StopPcFlight()
         {
             pcFlightActive = false;
-            if (!flightActive) RestoreGravity();
+            if (!flightActive && !noClipEnabled) RestoreGravity();
         }
 
         private void RestoreGravity()

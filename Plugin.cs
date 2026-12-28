@@ -17,7 +17,7 @@ namespace MonkeFlightMod
         private const string PluginVersion = "1.1.0";
         private const float TriggerThreshold = 0.72f;
         private const float FlightSpeed = 5.5f;
-        private const float WasdSpeed = 3.2f;
+        private const float WasdSpeed = 6.0f;
         private const int MaxPlatforms = 16;
         private const float PlatformLifetime = 12f;
 
@@ -34,15 +34,19 @@ namespace MonkeFlightMod
         private bool originalUseGravity;
         private bool loggedFirstUpdate;
         private bool loggedFirstGui;
+        private bool loggedPlayerFound;
 
         private Rigidbody playerBody;
+        private Transform playerRoot;
         private float nextPlayerLookup;
         private float nextHandLookup;
         private Transform leftHand;
         private Transform rightHand;
         private readonly Queue<GameObject> platforms = new Queue<GameObject>();
         private readonly Dictionary<string, MemberInfo> memberCache = new Dictionary<string, MemberInfo>();
-        private Rect windowRect = new Rect(18f, 18f, 320f, 320f);
+
+        // Janela maior para melhor leitura em Full HD / 2K / 4K
+        private Rect windowRect = new Rect(30f, 30f, 460f, 430f);
 
         // Cache do novo Unity Input System (Keyboard.current) via Reflection
         private bool inputSystemChecked;
@@ -52,6 +56,8 @@ namespace MonkeFlightMod
         private PropertyInfo aKeyProp;
         private PropertyInfo sKeyProp;
         private PropertyInfo dKeyProp;
+        private PropertyInfo spaceKeyProp;
+        private PropertyInfo leftCtrlKeyProp;
         private PropertyInfo wasPressedThisFrameProp;
         private PropertyInfo isPressedProp;
 
@@ -59,7 +65,7 @@ namespace MonkeFlightMod
         {
             Logger.LogInfo("[MonkeFlightMod] Awake() iniciado - Plugin carregado pelo BepInEx 5.");
             Logger.LogInfo("[MonkeFlightMod] Dependencia dev.gorillalibrary declarada; Utilla nao e utilizado.");
-            Logger.LogInfo("[MonkeFlightMod] Pressione F3 para abrir/fechar o menu. Habilidades bloqueadas ate confirmar sala privada.");
+            Logger.LogInfo("[MonkeFlightMod] Pressione F3 para abrir/fechar o menu.");
         }
 
         private void Start()
@@ -142,6 +148,8 @@ namespace MonkeFlightMod
                     aKeyProp = keyboardType.GetProperty("aKey", BindingFlags.Public | BindingFlags.Instance);
                     sKeyProp = keyboardType.GetProperty("sKey", BindingFlags.Public | BindingFlags.Instance);
                     dKeyProp = keyboardType.GetProperty("dKey", BindingFlags.Public | BindingFlags.Instance);
+                    spaceKeyProp = keyboardType.GetProperty("spaceKey", BindingFlags.Public | BindingFlags.Instance);
+                    leftCtrlKeyProp = keyboardType.GetProperty("leftCtrlKey", BindingFlags.Public | BindingFlags.Instance);
                     Logger.LogInfo("[MonkeFlightMod] Unity Input System (Keyboard) conectado com sucesso via Reflection.");
                 }
                 else
@@ -208,7 +216,12 @@ namespace MonkeFlightMod
 
             try
             {
-                windowRect = GUI.Window(741203, windowRect, DrawMenu, "MONKE FLIGHT + PLATFORMS");
+                GUIStyle windowStyle = new GUIStyle(GUI.skin.window);
+                windowStyle.fontSize = 18;
+                windowStyle.fontStyle = FontStyle.Bold;
+                windowStyle.padding = new RectOffset(14, 14, 34, 14);
+
+                windowRect = GUI.Window(741203, windowRect, DrawMenu, "MONKE FLIGHT + PLATFORMS", windowStyle);
             }
             catch (Exception ex)
             {
@@ -218,43 +231,59 @@ namespace MonkeFlightMod
 
         private void DrawMenu(int id)
         {
+            GUIStyle labelStyle = new GUIStyle(GUI.skin.label);
+            labelStyle.fontSize = 16;
+            labelStyle.wordWrap = true;
+
+            GUIStyle toggleStyle = new GUIStyle(GUI.skin.toggle);
+            toggleStyle.fontSize = 16;
+            toggleStyle.wordWrap = true;
+
+            GUIStyle buttonStyle = new GUIStyle(GUI.skin.button);
+            buttonStyle.fontSize = 17;
+            buttonStyle.fontStyle = FontStyle.Bold;
+            buttonStyle.fixedHeight = 42f;
+
             GUILayout.BeginVertical();
-            GUILayout.Label("F3: mostrar / ocultar menu");
+            GUILayout.Label("F3: mostrar / ocultar menu", labelStyle);
+            GUILayout.Space(6f);
+            GUILayout.Label("AVISO: use apenas em sala privada com mods.", labelStyle);
             GUILayout.Space(4f);
-            GUILayout.Label("AVISO: use apenas em sala privada com mods.");
-            bool newConfirmed = GUILayout.Toggle(privateRoomConfirmed, "Confirmo que estou em sala privada com mods");
+
+            bool newConfirmed = GUILayout.Toggle(privateRoomConfirmed, " Confirmo que estou em sala privada com mods", toggleStyle);
             if (newConfirmed != privateRoomConfirmed)
             {
                 privateRoomConfirmed = newConfirmed;
                 Logger.LogInfo("[MonkeFlightMod] Confirmacao de sala privada alterada para: " + privateRoomConfirmed);
             }
-            GUILayout.Space(6f);
+            GUILayout.Space(10f);
 
             GUI.enabled = privateRoomConfirmed;
-            if (GUILayout.Button("Fly (Botao A): " + (flyEnabled ? "ON" : "OFF")))
+            if (GUILayout.Button("Fly (Botao A): " + (flyEnabled ? "ON" : "OFF"), buttonStyle))
             {
                 flyEnabled = !flyEnabled;
                 if (!flyEnabled) StopFlight();
                 Logger.LogInfo("[MonkeFlightMod] Fly toggled: " + flyEnabled);
             }
-            if (GUILayout.Button("Plataformas (Trigger): " + (platformsEnabled ? "ON" : "OFF")))
+            GUILayout.Space(4f);
+            if (GUILayout.Button("Plataformas (Trigger): " + (platformsEnabled ? "ON" : "OFF"), buttonStyle))
             {
                 platformsEnabled = !platformsEnabled;
                 if (!platformsEnabled) ClearPlatforms();
                 Logger.LogInfo("[MonkeFlightMod] Plataformas toggled: " + platformsEnabled);
             }
-            if (GUILayout.Button("WASD (Teclado): " + (wasdEnabled ? "ON" : "OFF")))
+            GUILayout.Space(4f);
+            if (GUILayout.Button("WASD (Teclado): " + (wasdEnabled ? "ON" : "OFF"), buttonStyle))
             {
                 wasdEnabled = !wasdEnabled;
                 Logger.LogInfo("[MonkeFlightMod] WASD toggled: " + wasdEnabled);
             }
             GUI.enabled = true;
 
-            GUILayout.Space(5f);
-            GUILayout.Label("Fly: botao A (direito) + analogicos.");
-            GUILayout.Label("Plataformas: gatilho (Trigger) esq/dir.");
-            GUILayout.Label("WASD: movimentacao no teclado.");
-            GUILayout.Label("Desmarque a sala privada para parar tudo.");
+            GUILayout.Space(10f);
+            GUILayout.Label("Fly: botao A (direito) + analogicos.", labelStyle);
+            GUILayout.Label("Plataformas: gatilho (Trigger) esq/dir.", labelStyle);
+            GUILayout.Label("WASD: W/A/S/D + Space (sobe) + Ctrl (desce).", labelStyle);
             GUILayout.EndVertical();
             GUI.DragWindow();
         }
@@ -289,8 +318,10 @@ namespace MonkeFlightMod
 
         private void ApplyWasd()
         {
+            Transform root = GetPlayerRoot();
             Rigidbody body = GetPlayerBody();
-            if (body == null) return;
+            if (root == null && body == null) return;
+
             Transform view = Camera.main != null ? Camera.main.transform : null;
             Vector3 forward = view != null ? view.forward : Vector3.forward;
             Vector3 right = view != null ? view.right : Vector3.right;
@@ -301,15 +332,35 @@ namespace MonkeFlightMod
 
             float x = 0f;
             float z = 0f;
+            float y = 0f;
             if (IsKeyPressed(aKeyProp)) x -= 1f;
             if (IsKeyPressed(dKeyProp)) x += 1f;
             if (IsKeyPressed(wKeyProp)) z += 1f;
             if (IsKeyPressed(sKeyProp)) z -= 1f;
-            Vector3 direction = right * x + forward * z;
-            if (direction.sqrMagnitude > 1f) direction.Normalize();
-            Vector3 current = body.velocity;
-            Vector3 horizontal = direction * WasdSpeed;
-            body.velocity = new Vector3(horizontal.x, current.y, horizontal.z);
+            if (IsKeyPressed(spaceKeyProp)) y += 1f;
+            if (IsKeyPressed(leftCtrlKeyProp)) y -= 1f;
+
+            Vector3 direction = right * x + forward * z + Vector3.up * y;
+            if (direction.sqrMagnitude > 0.001f)
+            {
+                direction.Normalize();
+                Vector3 delta = direction * (WasdSpeed * Time.deltaTime);
+
+                // Move diretamente a posicao do player (funciona mesmo quando Gorilla Tag reseta velocity)
+                if (root != null)
+                {
+                    root.position += delta;
+                }
+                else if (body != null)
+                {
+                    body.transform.position += delta;
+                }
+
+                if (body != null)
+                {
+                    body.velocity = Vector3.zero;
+                }
+            }
         }
 
         private void CreatePlatform(Transform hand, string side)
@@ -360,6 +411,17 @@ namespace MonkeFlightMod
             return ReadMember(tagger, memberName) as Transform;
         }
 
+        private Transform GetPlayerRoot()
+        {
+            if (playerRoot != null) return playerRoot;
+            GetPlayerBody();
+            if (playerRoot == null && Camera.main != null && Camera.main.transform.root != null)
+            {
+                playerRoot = Camera.main.transform.root;
+            }
+            return playerRoot;
+        }
+
         private Rigidbody GetPlayerBody()
         {
             if (playerBody != null) return playerBody;
@@ -372,12 +434,19 @@ namespace MonkeFlightMod
             Component component = player as Component;
             if (component == null) return null;
 
+            playerRoot = component.transform;
             Collider bodyCollider = ReadMember(player, "bodyCollider") as Collider;
             if (bodyCollider != null && bodyCollider.attachedRigidbody != null)
                 playerBody = bodyCollider.attachedRigidbody;
             else
                 playerBody = component.GetComponent<Rigidbody>();
             if (playerBody == null) playerBody = component.GetComponentInChildren<Rigidbody>();
+
+            if (!loggedPlayerFound && (playerRoot != null || playerBody != null))
+            {
+                loggedPlayerFound = true;
+                Logger.LogInfo("[MonkeFlightMod] Player localizado com sucesso! root=" + (playerRoot != null) + ", body=" + (playerBody != null));
+            }
             return playerBody;
         }
 
@@ -460,7 +529,9 @@ namespace MonkeFlightMod
             platformsEnabled = false;
             wasdEnabled = false;
             playerBody = null;
+            playerRoot = null;
             nextPlayerLookup = 0f;
+            loggedPlayerFound = false;
         }
 
         private void StopFlight()

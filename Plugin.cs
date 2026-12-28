@@ -14,9 +14,10 @@ namespace MonkeFlightMod
     {
         private const string PluginGuid = "com.example.monkeflight";
         private const string PluginName = "Monke Flight + Platforms";
-        private const string PluginVersion = "1.2.0";
+        private const string PluginVersion = "1.3.0";
         private const float TriggerThreshold = 0.65f;
         private const float FlightSpeed = 7.5f;
+        private const float PcFlightSpeed = 8.5f;
         private const float WasdSpeed = 6.5f;
         private const float SpeedBoostMultiplier = 1.6f;
         private const float CameraLookSensitivity = 0.2f;
@@ -27,11 +28,14 @@ namespace MonkeFlightMod
         private bool menuOpen;
         private bool privateRoomConfirmed;
         private bool flyEnabled;
+        private bool pcFlyEnabled;
         private bool platformsEnabled;
         private bool wasdEnabled;
         private bool speedBoostEnabled;
         private bool flightActive;
+        private bool pcFlightActive;
         private bool previousA;
+        private bool previousPcFlyKey;
         private bool previousLeftTrigger;
         private bool previousRightTrigger;
         private bool gravityCaptured;
@@ -54,12 +58,13 @@ namespace MonkeFlightMod
         private readonly Queue<GameObject> platforms = new Queue<GameObject>();
         private readonly Dictionary<string, MemberInfo> memberCache = new Dictionary<string, MemberInfo>();
 
-        private Rect windowRect = new Rect(30f, 30f, 480f, 550f);
+        private Rect windowRect = new Rect(30f, 30f, 490f, 600f);
 
         private bool inputSystemChecked;
         private PropertyInfo keyboardCurrentProp;
         private PropertyInfo mouseCurrentProp;
         private PropertyInfo f3KeyProp;
+        private PropertyInfo fKeyProp;
         private PropertyInfo wKeyProp;
         private PropertyInfo aKeyProp;
         private PropertyInfo sKeyProp;
@@ -145,15 +150,26 @@ namespace MonkeFlightMod
                 }
                 previousA = aPressed;
 
+                bool fPressed = IsKeyPressed(fKeyProp);
+                if (pcFlyEnabled && fPressed && !previousPcFlyKey)
+                {
+                    pcFlightActive = !pcFlightActive;
+                    cameraAnglesInitialized = false;
+                    Logger.LogInfo("[MonkeFlightMod] Tecla F pressionada. pcFlightActive = " + pcFlightActive);
+                }
+                previousPcFlyKey = fPressed;
+
                 if (flightActive && flyEnabled)
                     ApplyFlight(left, right);
+                else if (pcFlightActive && pcFlyEnabled)
+                    ApplyPcFlight();
                 else
                     RestoreGravity();
 
-                if (wasdEnabled)
+                if (wasdEnabled && !(pcFlightActive && pcFlyEnabled))
                     ApplyWasdAndCamera();
 
-                if (speedBoostEnabled && !flightActive)
+                if (speedBoostEnabled && !flightActive && !(pcFlightActive && pcFlyEnabled))
                     ApplySpeedBoost(left);
             }
             catch (Exception ex)
@@ -187,21 +203,27 @@ namespace MonkeFlightMod
             }
             else if (localY >= 192f && localY <= 235f)
             {
+                pcFlyEnabled = !pcFlyEnabled;
+                if (!pcFlyEnabled) StopPcFlight();
+                Logger.LogInfo("[MonkeFlightMod] Fly PC alterado via clique: " + pcFlyEnabled);
+            }
+            else if (localY >= 239f && localY <= 282f)
+            {
                 platformsEnabled = !platformsEnabled;
                 if (!platformsEnabled) ClearPlatforms();
                 Logger.LogInfo("[MonkeFlightMod] Plataformas alterado via clique: " + platformsEnabled);
             }
-            else if (localY >= 239f && localY <= 282f)
+            else if (localY >= 286f && localY <= 329f)
             {
                 wasdEnabled = !wasdEnabled;
                 cameraAnglesInitialized = false;
                 Logger.LogInfo("[MonkeFlightMod] WASD alterado via clique: " + wasdEnabled);
             }
-            else if (localY >= 286f && localY <= 329f)
+            else if (localY >= 333f && localY <= 376f)
             {
                 DisconnectLobby();
             }
-            else if (localY >= 333f && localY <= 376f)
+            else if (localY >= 380f && localY <= 423f)
             {
                 speedBoostEnabled = !speedBoostEnabled;
                 Logger.LogInfo("[MonkeFlightMod] Speed Boost alterado via clique: " + speedBoostEnabled);
@@ -250,6 +272,7 @@ namespace MonkeFlightMod
                 {
                     keyboardCurrentProp = keyboardType.GetProperty("current", BindingFlags.Public | BindingFlags.Static);
                     f3KeyProp = keyboardType.GetProperty("f3Key", BindingFlags.Public | BindingFlags.Instance);
+                    fKeyProp = keyboardType.GetProperty("fKey", BindingFlags.Public | BindingFlags.Instance);
                     wKeyProp = keyboardType.GetProperty("wKey", BindingFlags.Public | BindingFlags.Instance);
                     aKeyProp = keyboardType.GetProperty("aKey", BindingFlags.Public | BindingFlags.Instance);
                     sKeyProp = keyboardType.GetProperty("sKey", BindingFlags.Public | BindingFlags.Instance);
@@ -467,6 +490,13 @@ namespace MonkeFlightMod
                 Logger.LogInfo("[MonkeFlightMod] Fly toggled: " + flyEnabled);
             }
             GUILayout.Space(4f);
+            if (GUILayout.Button("Fly PC (F / WASD): " + (pcFlyEnabled ? "ON" : "OFF"), buttonStyle))
+            {
+                pcFlyEnabled = !pcFlyEnabled;
+                if (!pcFlyEnabled) StopPcFlight();
+                Logger.LogInfo("[MonkeFlightMod] Fly PC toggled: " + pcFlyEnabled);
+            }
+            GUILayout.Space(4f);
             if (GUILayout.Button("Plataformas (Trigger): " + (platformsEnabled ? "ON" : "OFF"), buttonStyle))
             {
                 platformsEnabled = !platformsEnabled;
@@ -494,12 +524,95 @@ namespace MonkeFlightMod
             GUI.enabled = true;
 
             GUILayout.Space(10f);
-            GUILayout.Label("Fly: botao A (direito) + analogicos.", labelStyle);
+            GUILayout.Label("Fly VR: A (direito) + analogicos | Fly PC: F + WASD/Space/Ctrl.", labelStyle);
             GUILayout.Label("Plataformas: gatilho (Trigger) esq/dir.", labelStyle);
             GUILayout.Label("WASD: W/A/S/D | Girar: Q/E ou Botao Direito Mouse.", labelStyle);
-            GUILayout.Label("Speed Boost: aumenta velocidade de movimento.", labelStyle);
             GUILayout.EndVertical();
             GUI.DragWindow();
+        }
+
+        private void ApplyPcFlight()
+        {
+            Transform root = GetPlayerRoot();
+            Rigidbody body = GetPlayerBody();
+            Camera mainCam = Camera.main;
+            Transform view = mainCam != null ? mainCam.transform : root;
+            if (root == null && body == null && view == null) return;
+
+            if (body != null)
+            {
+                if (!gravityCaptured)
+                {
+                    originalUseGravity = body.useGravity;
+                    gravityCaptured = true;
+                }
+                body.useGravity = false;
+                body.velocity = Vector3.zero;
+            }
+
+            if (!cameraAnglesInitialized && view != null)
+            {
+                Vector3 euler = view.eulerAngles;
+                camYaw = euler.y;
+                camPitch = euler.x;
+                if (camPitch > 180f) camPitch -= 360f;
+                cameraAnglesInitialized = true;
+            }
+
+            float turnInput = 0f;
+            if (IsKeyPressed(qKeyProp)) turnInput -= 1f;
+            if (IsKeyPressed(eKeyProp)) turnInput += 1f;
+            if (Mathf.Abs(turnInput) > 0.01f)
+            {
+                camYaw += turnInput * KeyTurnSpeed * Time.deltaTime;
+            }
+
+            if (IsRightMousePressed())
+            {
+                Vector2 deltaMouse = ReadMouseDelta();
+                camYaw += deltaMouse.x * CameraLookSensitivity;
+                camPitch -= deltaMouse.y * CameraLookSensitivity;
+                camPitch = Mathf.Clamp(camPitch, -85f, 85f);
+            }
+
+            if (view != null)
+            {
+                view.rotation = Quaternion.Euler(camPitch, camYaw, 0f);
+            }
+
+            Vector3 forward = view != null ? view.forward : Vector3.forward;
+            Vector3 right = view != null ? view.right : Vector3.right;
+            forward.y = 0f;
+            right.y = 0f;
+            if (forward.sqrMagnitude > 0.001f) forward.Normalize();
+            if (right.sqrMagnitude > 0.001f) right.Normalize();
+
+            float x = 0f;
+            float z = 0f;
+            float y = 0f;
+            if (IsKeyPressed(aKeyProp)) x -= 1f;
+            if (IsKeyPressed(dKeyProp)) x += 1f;
+            if (IsKeyPressed(wKeyProp)) z += 1f;
+            if (IsKeyPressed(sKeyProp)) z -= 1f;
+            if (IsKeyPressed(spaceKeyProp)) y += 1f;
+            if (IsKeyPressed(leftCtrlKeyProp)) y -= 1f;
+
+            Vector3 direction = right * x + forward * z + Vector3.up * y;
+            if (direction.sqrMagnitude > 0.001f)
+            {
+                direction.Normalize();
+                float speed = PcFlightSpeed * (speedBoostEnabled ? SpeedBoostMultiplier : 1f);
+                Vector3 delta = direction * (speed * Time.deltaTime);
+
+                if (root != null)
+                {
+                    root.position += delta;
+                }
+                else if (body != null)
+                {
+                    body.transform.position += delta;
+                }
+            }
         }
 
         private void ApplySpeedBoost(InputDevice left)
@@ -877,11 +990,14 @@ namespace MonkeFlightMod
         private void ResetGameplayState()
         {
             StopFlight();
+            StopPcFlight();
             ClearPlatforms();
             previousA = false;
+            previousPcFlyKey = false;
             previousLeftTrigger = false;
             previousRightTrigger = false;
             flyEnabled = false;
+            pcFlyEnabled = false;
             platformsEnabled = false;
             wasdEnabled = false;
             speedBoostEnabled = false;
@@ -895,7 +1011,13 @@ namespace MonkeFlightMod
         private void StopFlight()
         {
             flightActive = false;
-            RestoreGravity();
+            if (!pcFlightActive) RestoreGravity();
+        }
+
+        private void StopPcFlight()
+        {
+            pcFlightActive = false;
+            if (!flightActive) RestoreGravity();
         }
 
         private void RestoreGravity()

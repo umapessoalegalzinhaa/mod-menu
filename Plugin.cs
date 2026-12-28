@@ -14,10 +14,11 @@ namespace MonkeFlightMod
     {
         private const string PluginGuid = "com.example.monkeflight";
         private const string PluginName = "Monke Flight + Platforms";
-        private const string PluginVersion = "1.1.0";
+        private const string PluginVersion = "1.2.0";
         private const float TriggerThreshold = 0.65f;
         private const float FlightSpeed = 7.5f;
         private const float WasdSpeed = 6.5f;
+        private const float SpeedBoostMultiplier = 1.6f;
         private const float CameraLookSensitivity = 0.2f;
         private const float KeyTurnSpeed = 110f;
         private const int MaxPlatforms = 16;
@@ -28,6 +29,7 @@ namespace MonkeFlightMod
         private bool flyEnabled;
         private bool platformsEnabled;
         private bool wasdEnabled;
+        private bool speedBoostEnabled;
         private bool flightActive;
         private bool previousA;
         private bool previousLeftTrigger;
@@ -52,7 +54,7 @@ namespace MonkeFlightMod
         private readonly Queue<GameObject> platforms = new Queue<GameObject>();
         private readonly Dictionary<string, MemberInfo> memberCache = new Dictionary<string, MemberInfo>();
 
-        private Rect windowRect = new Rect(30f, 30f, 480f, 500f);
+        private Rect windowRect = new Rect(30f, 30f, 480f, 550f);
 
         private bool inputSystemChecked;
         private PropertyInfo keyboardCurrentProp;
@@ -150,6 +152,9 @@ namespace MonkeFlightMod
 
                 if (wasdEnabled)
                     ApplyWasdAndCamera();
+
+                if (speedBoostEnabled && !flightActive)
+                    ApplySpeedBoost(left);
             }
             catch (Exception ex)
             {
@@ -165,7 +170,6 @@ namespace MonkeFlightMod
             float localY = guiPos.y - windowRect.y;
             Logger.LogInfo("[MonkeFlightMod] Clique detectado dentro da janela em (" + localX.ToString("F0") + ", " + localY.ToString("F0") + ").");
 
-            // Areas aproximadas dos controles principais caso o IMGUI perca foco
             if (localY >= 100f && localY <= 136f)
             {
                 privateRoomConfirmed = !privateRoomConfirmed;
@@ -196,6 +200,11 @@ namespace MonkeFlightMod
             else if (localY >= 286f && localY <= 329f)
             {
                 DisconnectLobby();
+            }
+            else if (localY >= 333f && localY <= 376f)
+            {
+                speedBoostEnabled = !speedBoostEnabled;
+                Logger.LogInfo("[MonkeFlightMod] Speed Boost alterado via clique: " + speedBoostEnabled);
             }
         }
 
@@ -314,546 +323,4 @@ namespace MonkeFlightMod
             }
 
             if (wasPressedThisFrameProp == null) return false;
-            return (bool)wasPressedThisFrameProp.GetValue(btn, null);
-        }
-
-        private Vector2 GetGuiMousePosition()
-        {
-            object mouse = GetCurrentMouse();
-            if (mouse != null && positionProp != null)
-            {
-                object posControl = positionProp.GetValue(mouse, null);
-                if (posControl != null)
-                {
-                    if (readVector2Method == null)
-                    {
-                        readVector2Method = posControl.GetType().GetMethod("ReadValue", BindingFlags.Public | BindingFlags.Instance);
-                    }
-                    if (readVector2Method != null)
-                    {
-                        object val = readVector2Method.Invoke(posControl, null);
-                        if (val is Vector2)
-                        {
-                            Vector2 v = (Vector2)val;
-                            return new Vector2(v.x, Screen.height - v.y);
-                        }
-                    }
-                }
-            }
-            return Vector2.zero;
-        }
-
-        private bool IsKeyPressed(PropertyInfo keyProp)
-        {
-            object keyboard = GetCurrentKeyboard();
-            if (keyboard == null || keyProp == null) return false;
-
-            object keyControl = keyProp.GetValue(keyboard, null);
-            if (keyControl == null) return false;
-
-            if (isPressedProp == null)
-            {
-                isPressedProp = keyControl.GetType().GetProperty("isPressed", BindingFlags.Public | BindingFlags.Instance);
-            }
-
-            if (isPressedProp == null) return false;
-            return (bool)isPressedProp.GetValue(keyControl, null);
-        }
-
-        private bool IsRightMousePressed()
-        {
-            object mouse = GetCurrentMouse();
-            if (mouse == null || rightButtonProp == null) return false;
-
-            object btn = rightButtonProp.GetValue(mouse, null);
-            if (btn == null) return false;
-
-            if (isPressedProp == null)
-            {
-                isPressedProp = btn.GetType().GetProperty("isPressed", BindingFlags.Public | BindingFlags.Instance);
-            }
-
-            if (isPressedProp == null) return false;
-            return (bool)isPressedProp.GetValue(btn, null);
-        }
-
-        private Vector2 ReadMouseDelta()
-        {
-            object mouse = GetCurrentMouse();
-            if (mouse == null || deltaProp == null) return Vector2.zero;
-
-            object deltaControl = deltaProp.GetValue(mouse, null);
-            if (deltaControl == null) return Vector2.zero;
-
-            if (readVector2Method == null)
-            {
-                readVector2Method = deltaControl.GetType().GetMethod("ReadValue", BindingFlags.Public | BindingFlags.Instance);
-            }
-
-            if (readVector2Method == null) return Vector2.zero;
-            object val = readVector2Method.Invoke(deltaControl, null);
-            return val is Vector2 ? (Vector2)val : Vector2.zero;
-        }
-
-        private void OnGUI()
-        {
-            if (!menuOpen) return;
-
-            Cursor.lockState = CursorLockMode.None;
-            Cursor.visible = true;
-
-            if (!loggedFirstGui)
-            {
-                loggedFirstGui = true;
-                Logger.LogInfo("[MonkeFlightMod] OnGUI() desenhando janela do menu.");
-            }
-
-            try
-            {
-                GUIStyle windowStyle = new GUIStyle(GUI.skin.window);
-                windowStyle.fontSize = 18;
-                windowStyle.padding = new RectOffset(14, 14, 34, 14);
-
-                windowRect = GUI.Window(741203, windowRect, DrawMenu, "MONKE FLIGHT + PLATFORMS", windowStyle);
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError("[MonkeFlightMod] Erro durante OnGUI(): " + ex);
-            }
-        }
-
-        private void DrawMenu(int id)
-        {
-            GUIStyle labelStyle = new GUIStyle(GUI.skin.label);
-            labelStyle.fontSize = 16;
-            labelStyle.wordWrap = true;
-
-            GUIStyle toggleStyle = new GUIStyle(GUI.skin.toggle);
-            toggleStyle.fontSize = 16;
-            toggleStyle.wordWrap = true;
-
-            GUIStyle buttonStyle = new GUIStyle(GUI.skin.button);
-            buttonStyle.fontSize = 17;
-            buttonStyle.fixedHeight = 42f;
-
-            GUILayout.BeginVertical();
-            GUILayout.Label("F3: mostrar / ocultar menu", labelStyle);
-            GUILayout.Space(6f);
-            GUILayout.Label("AVISO: use apenas em sala privada com mods.", labelStyle);
-            GUILayout.Space(4f);
-
-            bool newConfirmed = GUILayout.Toggle(privateRoomConfirmed, " Confirmo que estou em sala privada com mods", toggleStyle);
-            if (newConfirmed != privateRoomConfirmed)
-            {
-                privateRoomConfirmed = newConfirmed;
-                Logger.LogInfo("[MonkeFlightMod] Confirmacao de sala privada alterada para: " + privateRoomConfirmed);
-            }
-            GUILayout.Space(10f);
-
-            GUI.enabled = privateRoomConfirmed;
-            if (GUILayout.Button("Fly (Botao A): " + (flyEnabled ? "ON" : "OFF"), buttonStyle))
-            {
-                flyEnabled = !flyEnabled;
-                if (!flyEnabled) StopFlight();
-                Logger.LogInfo("[MonkeFlightMod] Fly toggled: " + flyEnabled);
-            }
-            GUILayout.Space(4f);
-            if (GUILayout.Button("Plataformas (Trigger): " + (platformsEnabled ? "ON" : "OFF"), buttonStyle))
-            {
-                platformsEnabled = !platformsEnabled;
-                if (!platformsEnabled) ClearPlatforms();
-                Logger.LogInfo("[MonkeFlightMod] Plataformas toggled: " + platformsEnabled);
-            }
-            GUILayout.Space(4f);
-            if (GUILayout.Button("WASD + Camera: " + (wasdEnabled ? "ON" : "OFF"), buttonStyle))
-            {
-                wasdEnabled = !wasdEnabled;
-                cameraAnglesInitialized = false;
-                Logger.LogInfo("[MonkeFlightMod] WASD toggled: " + wasdEnabled);
-            }
-            GUILayout.Space(4f);
-            if (GUILayout.Button("Disconnect Lobby", buttonStyle))
-            {
-                DisconnectLobby();
-            }
-            GUI.enabled = true;
-
-            GUILayout.Space(10f);
-            GUILayout.Label("Fly: botao A (direito) + analogicos.", labelStyle);
-            GUILayout.Label("Plataformas: gatilho (Trigger) esq/dir.", labelStyle);
-            GUILayout.Label("WASD: W/A/S/D | Girar: Q/E ou Botao Direito Mouse.", labelStyle);
-            GUILayout.EndVertical();
-            GUI.DragWindow();
-        }
-
-        private void ApplyFlight(InputDevice left, InputDevice right)
-        {
-            Transform root = GetPlayerRoot();
-            Rigidbody body = GetPlayerBody();
-            if (root == null && body == null) return;
-
-            if (body != null)
-            {
-                if (!gravityCaptured)
-                {
-                    originalUseGravity = body.useGravity;
-                    gravityCaptured = true;
-                }
-                body.useGravity = false;
-            }
-
-            Vector2 leftAxis = ReadAxis(left);
-            Vector2 rightAxis = ReadAxis(right);
-            Transform cameraTransform = Camera.main != null ? Camera.main.transform : root;
-            Vector3 forward = cameraTransform != null ? cameraTransform.forward : Vector3.forward;
-            Vector3 rightVector = cameraTransform != null ? cameraTransform.right : Vector3.right;
-            forward.y = 0f;
-            rightVector.y = 0f;
-            if (forward.sqrMagnitude > 0.001f) forward.Normalize();
-            if (rightVector.sqrMagnitude > 0.001f) rightVector.Normalize();
-
-            Vector3 moveDir = forward * leftAxis.y + rightVector * leftAxis.x + Vector3.up * rightAxis.y;
-            if (moveDir.sqrMagnitude > 0.001f)
-            {
-                Vector3 clamped = Vector3.ClampMagnitude(moveDir, 1f);
-                if (root != null)
-                {
-                    root.position += clamped * (FlightSpeed * Time.deltaTime);
-                }
-                if (body != null)
-                {
-                    body.velocity = clamped * FlightSpeed;
-                }
-            }
-            else if (body != null)
-            {
-                body.velocity = Vector3.zero;
-            }
-        }
-
-        private void ApplyWasdAndCamera()
-        {
-            Transform root = GetPlayerRoot();
-            Rigidbody body = GetPlayerBody();
-            Camera mainCam = Camera.main;
-            Transform view = mainCam != null ? mainCam.transform : root;
-            if (root == null && body == null && view == null) return;
-
-            if (!cameraAnglesInitialized && view != null)
-            {
-                Vector3 euler = view.eulerAngles;
-                camYaw = euler.y;
-                camPitch = euler.x;
-                if (camPitch > 180f) camPitch -= 360f;
-                cameraAnglesInitialized = true;
-            }
-
-            float turnInput = 0f;
-            if (IsKeyPressed(qKeyProp)) turnInput -= 1f;
-            if (IsKeyPressed(eKeyProp)) turnInput += 1f;
-
-            if (Mathf.Abs(turnInput) > 0.01f)
-            {
-                camYaw += turnInput * KeyTurnSpeed * Time.deltaTime;
-            }
-
-            if (IsRightMousePressed())
-            {
-                Vector2 deltaMouse = ReadMouseDelta();
-                camYaw += deltaMouse.x * CameraLookSensitivity;
-                camPitch -= deltaMouse.y * CameraLookSensitivity;
-                camPitch = Mathf.Clamp(camPitch, -85f, 85f);
-            }
-
-            if (view != null)
-            {
-                view.rotation = Quaternion.Euler(camPitch, camYaw, 0f);
-            }
-
-            Vector3 forward = view != null ? view.forward : Vector3.forward;
-            Vector3 right = view != null ? view.right : Vector3.right;
-            forward.y = 0f;
-            right.y = 0f;
-            if (forward.sqrMagnitude > 0.001f) forward.Normalize();
-            if (right.sqrMagnitude > 0.001f) right.Normalize();
-
-            float x = 0f;
-            float z = 0f;
-            float y = 0f;
-            if (IsKeyPressed(aKeyProp)) x -= 1f;
-            if (IsKeyPressed(dKeyProp)) x += 1f;
-            if (IsKeyPressed(wKeyProp)) z += 1f;
-            if (IsKeyPressed(sKeyProp)) z -= 1f;
-            if (IsKeyPressed(spaceKeyProp)) y += 1f;
-            if (IsKeyPressed(leftCtrlKeyProp)) y -= 1f;
-
-            Vector3 direction = right * x + forward * z + Vector3.up * y;
-            if (direction.sqrMagnitude > 0.001f)
-            {
-                direction.Normalize();
-                Vector3 delta = direction * (WasdSpeed * Time.deltaTime);
-
-                if (root != null)
-                {
-                    root.position += delta;
-                }
-                else if (body != null)
-                {
-                    body.transform.position += delta;
-                }
-
-                if (body != null)
-                {
-                    body.velocity = Vector3.zero;
-                }
-            }
-        }
-
-        private void CreatePlatform(Transform hand, InputDevice device, XRNode node, string side)
-        {
-            Vector3 spawnPos = Vector3.zero;
-            bool hasPos = false;
-
-            if (hand != null)
-            {
-                spawnPos = hand.position + Vector3.down * 0.16f;
-                hasPos = true;
-            }
-            else if (device.isValid)
-            {
-                Vector3 localPos;
-                if (device.TryGetFeatureValue(CommonUsages.devicePosition, out localPos))
-                {
-                    Transform origin = GetPlayerRoot();
-                    spawnPos = (origin != null ? origin.TransformPoint(localPos) : localPos) + Vector3.down * 0.16f;
-                    hasPos = true;
-                }
-            }
-
-            if (!hasPos)
-            {
-                Logger.LogWarning("[MonkeFlightMod] Nao foi possivel obter posicao da mao (" + side + ") para criar plataforma.");
-                return;
-            }
-
-            GameObject platform = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            platform.name = "MonkeFlightPlatform_" + side;
-            platform.transform.position = spawnPos;
-            platform.transform.rotation = Quaternion.identity;
-            platform.transform.localScale = new Vector3(0.38f, 0.075f, 0.38f);
-            Renderer renderer = platform.GetComponent<Renderer>();
-            if (renderer != null)
-            {
-                try
-                {
-                    Shader shader = Shader.Find("Universal Render Pipeline/Lit");
-                    if (shader == null) shader = Shader.Find("Unlit/Color");
-                    if (shader != null) renderer.material = new Material(shader);
-                    renderer.material.color = side == "Left"
-                        ? new Color(0.2f, 0.75f, 1f, 1f)
-                        : new Color(1f, 0.55f, 0.2f, 1f);
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogWarning("[MonkeFlightMod] Falha ao configurar material da plataforma: " + ex.Message);
-                }
-            }
-            platforms.Enqueue(platform);
-            while (platforms.Count > MaxPlatforms)
-                Destroy(platforms.Dequeue());
-            Destroy(platform, PlatformLifetime);
-            Logger.LogInfo("[MonkeFlightMod] Plataforma criada (" + side + ") em " + spawnPos);
-        }
-
-        private void UpdateHandCache()
-        {
-            if (Time.unscaledTime < nextHandLookup && leftHand != null && rightHand != null) return;
-            nextHandLookup = Time.unscaledTime + 1f;
-            leftHand = FindTransform("leftHandTransform");
-            rightHand = FindTransform("rightHandTransform");
-
-            if (!loggedHandsFound && (leftHand != null || rightHand != null))
-            {
-                loggedHandsFound = true;
-                Logger.LogInfo("[MonkeFlightMod] Maos localizadas: left=" + (leftHand != null) + ", right=" + (rightHand != null));
-            }
-        }
-
-        private Transform FindTransform(string memberName)
-        {
-            Type taggerType = FindType("GorillaTagger");
-            if (taggerType == null) return null;
-            object tagger = ReadStatic(taggerType, "Instance");
-            if (tagger == null) return null;
-            return ReadMember(tagger, memberName) as Transform;
-        }
-
-        private Transform GetPlayerRoot()
-        {
-            if (playerRoot != null) return playerRoot;
-            GetPlayerBody();
-            if (playerRoot == null && Camera.main != null && Camera.main.transform.root != null)
-            {
-                playerRoot = Camera.main.transform.root;
-            }
-            return playerRoot;
-        }
-
-        private Rigidbody GetPlayerBody()
-        {
-            if (playerBody != null) return playerBody;
-            if (Time.unscaledTime < nextPlayerLookup) return null;
-            nextPlayerLookup = Time.unscaledTime + 2f;
-
-            Type playerType = FindType("GorillaLocomotion.Player");
-            if (playerType == null) return null;
-            object player = ReadStatic(playerType, "Instance");
-            Component component = player as Component;
-            if (component == null) return null;
-
-            playerRoot = component.transform;
-            Collider bodyCollider = ReadMember(player, "bodyCollider") as Collider;
-            if (bodyCollider != null && bodyCollider.attachedRigidbody != null)
-                playerBody = bodyCollider.attachedRigidbody;
-            else
-                playerBody = component.GetComponent<Rigidbody>();
-            if (playerBody == null) playerBody = component.GetComponentInChildren<Rigidbody>();
-
-            if (!loggedPlayerFound && (playerRoot != null || playerBody != null))
-            {
-                loggedPlayerFound = true;
-                Logger.LogInfo("[MonkeFlightMod] Player localizado com sucesso! root=" + (playerRoot != null) + ", body=" + (playerBody != null));
-            }
-            return playerBody;
-        }
-
-        private object ReadStatic(Type type, string name)
-        {
-            try
-            {
-                FieldInfo field = type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-                if (field != null) return field.GetValue(null);
-                PropertyInfo property = type.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-                return property != null ? property.GetValue(null, null) : null;
-            }
-            catch (Exception ex) { Logger.LogDebug("Reflection read failed: " + ex.Message); return null; }
-        }
-
-        private object ReadMember(object instance, string name)
-        {
-            if (instance == null) return null;
-            try
-            {
-                Type type = instance.GetType();
-                string key = type.FullName + "." + name;
-                MemberInfo member;
-                if (!memberCache.TryGetValue(key, out member))
-                {
-                    member = (MemberInfo)type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                        ?? type.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    memberCache[key] = member;
-                }
-                FieldInfo field = member as FieldInfo;
-                if (field != null) return field.GetValue(instance);
-                PropertyInfo property = member as PropertyInfo;
-                return property != null ? property.GetValue(instance, null) : null;
-            }
-            catch (Exception ex) { Logger.LogDebug("Reflection member read failed: " + ex.Message); return null; }
-        }
-
-        private static Type FindType(string fullName)
-        {
-            Type type = Type.GetType(fullName + ", Assembly-CSharp");
-            if (type != null) return type;
-            Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
-            for (int i = 0; i < assemblies.Length; i++)
-            {
-                try { type = assemblies[i].GetType(fullName, false); if (type != null) return type; }
-                catch { }
-            }
-            return null;
-        }
-
-        private static bool ReadTrigger(InputDevice device, Transform hand)
-        {
-            if (device.isValid)
-            {
-                float value;
-                if (device.TryGetFeatureValue(CommonUsages.trigger, out value) && value >= TriggerThreshold)
-                    return true;
-                bool pressed;
-                if (device.TryGetFeatureValue(CommonUsages.triggerButton, out pressed) && pressed)
-                    return true;
-            }
-            return false;
-        }
-
-        private static bool ReadPrimaryButton(InputDevice device)
-        {
-            if (!device.isValid) return false;
-            bool pressed;
-            return device.TryGetFeatureValue(CommonUsages.primaryButton, out pressed) && pressed;
-        }
-
-        private static Vector2 ReadAxis(InputDevice device)
-        {
-            if (!device.isValid) return Vector2.zero;
-            Vector2 value;
-            return device.TryGetFeatureValue(CommonUsages.primary2DAxis, out value) ? value : Vector2.zero;
-        }
-
-        private void ResetGameplayState()
-        {
-            StopFlight();
-            ClearPlatforms();
-            previousA = false;
-            previousLeftTrigger = false;
-            previousRightTrigger = false;
-            flyEnabled = false;
-            platformsEnabled = false;
-            wasdEnabled = false;
-            cameraAnglesInitialized = false;
-            playerBody = null;
-            playerRoot = null;
-            nextPlayerLookup = 0f;
-            loggedPlayerFound = false;
-        }
-
-        private void StopFlight()
-        {
-            flightActive = false;
-            RestoreGravity();
-        }
-
-        private void RestoreGravity()
-        {
-            if (gravityCaptured && playerBody != null)
-                playerBody.useGravity = originalUseGravity;
-            gravityCaptured = false;
-        }
-
-        private void ClearPlatforms()
-        {
-            while (platforms.Count > 0)
-            {
-                GameObject item = platforms.Dequeue();
-                if (item != null) Destroy(item);
-            }
-        }
-
-        public override void OnDisable()
-        {
-            Logger.LogInfo("[MonkeFlightMod] OnDisable() chamado.");
-            privateRoomConfirmed = false;
-            ResetGameplayState();
-            base.OnDisable();
-        }
-
-        private void OnDestroy()
-        {
-            Logger.LogInfo("[MonkeFlightMod] OnDestroy() chamado.");
-            privateRoomConfirmed = false;
-            ResetGameplayState();
-        }
-    }
-}
+            return (bool)wasPressedThisFrame

@@ -18,6 +18,8 @@ namespace MonkeFlightMod
         private const float TriggerThreshold = 0.72f;
         private const float FlightSpeed = 5.5f;
         private const float WasdSpeed = 6.0f;
+        private const float CameraLookSensitivity = 0.18f;
+        private const float KeyTurnSpeed = 110f;
         private const int MaxPlatforms = 16;
         private const float PlatformLifetime = 12f;
 
@@ -36,6 +38,10 @@ namespace MonkeFlightMod
         private bool loggedFirstGui;
         private bool loggedPlayerFound;
 
+        private float camYaw;
+        private float camPitch;
+        private bool cameraAnglesInitialized;
+
         private Rigidbody playerBody;
         private Transform playerRoot;
         private float nextPlayerLookup;
@@ -45,19 +51,25 @@ namespace MonkeFlightMod
         private readonly Queue<GameObject> platforms = new Queue<GameObject>();
         private readonly Dictionary<string, MemberInfo> memberCache = new Dictionary<string, MemberInfo>();
 
-        private Rect windowRect = new Rect(30f, 30f, 460f, 430f);
+        private Rect windowRect = new Rect(30f, 30f, 460f, 440f);
 
         private bool inputSystemChecked;
         private PropertyInfo keyboardCurrentProp;
+        private PropertyInfo mouseCurrentProp;
         private PropertyInfo f3KeyProp;
         private PropertyInfo wKeyProp;
         private PropertyInfo aKeyProp;
         private PropertyInfo sKeyProp;
         private PropertyInfo dKeyProp;
+        private PropertyInfo qKeyProp;
+        private PropertyInfo eKeyProp;
         private PropertyInfo spaceKeyProp;
         private PropertyInfo leftCtrlKeyProp;
+        private PropertyInfo rightButtonProp;
+        private PropertyInfo deltaProp;
         private PropertyInfo wasPressedThisFrameProp;
         private PropertyInfo isPressedProp;
+        private MethodInfo readVector2Method;
 
         private void Awake()
         {
@@ -84,7 +96,14 @@ namespace MonkeFlightMod
                 if (IsF3PressedThisFrame())
                 {
                     menuOpen = !menuOpen;
+                    UpdateCursorForMenu();
                     Logger.LogInfo("[MonkeFlightMod] Tecla F3 detectada! menuOpen agora = " + menuOpen);
+                }
+
+                if (menuOpen && (!Cursor.visible || Cursor.lockState != CursorLockMode.None))
+                {
+                    Cursor.lockState = CursorLockMode.None;
+                    Cursor.visible = true;
                 }
 
                 if (!privateRoomConfirmed)
@@ -122,11 +141,20 @@ namespace MonkeFlightMod
                     RestoreGravity();
 
                 if (wasdEnabled)
-                    ApplyWasd();
+                    ApplyWasdAndCamera();
             }
             catch (Exception ex)
             {
                 Logger.LogError("[MonkeFlightMod] Erro durante Update(): " + ex);
+            }
+        }
+
+        private void UpdateCursorForMenu()
+        {
+            if (menuOpen)
+            {
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
             }
         }
 
@@ -146,14 +174,21 @@ namespace MonkeFlightMod
                     aKeyProp = keyboardType.GetProperty("aKey", BindingFlags.Public | BindingFlags.Instance);
                     sKeyProp = keyboardType.GetProperty("sKey", BindingFlags.Public | BindingFlags.Instance);
                     dKeyProp = keyboardType.GetProperty("dKey", BindingFlags.Public | BindingFlags.Instance);
+                    qKeyProp = keyboardType.GetProperty("qKey", BindingFlags.Public | BindingFlags.Instance);
+                    eKeyProp = keyboardType.GetProperty("eKey", BindingFlags.Public | BindingFlags.Instance);
                     spaceKeyProp = keyboardType.GetProperty("spaceKey", BindingFlags.Public | BindingFlags.Instance);
                     leftCtrlKeyProp = keyboardType.GetProperty("leftCtrlKey", BindingFlags.Public | BindingFlags.Instance);
-                    Logger.LogInfo("[MonkeFlightMod] Unity Input System (Keyboard) conectado com sucesso via Reflection.");
                 }
-                else
+
+                Type mouseType = FindType("UnityEngine.InputSystem.Mouse");
+                if (mouseType != null)
                 {
-                    Logger.LogWarning("[MonkeFlightMod] UnityEngine.InputSystem.Keyboard nao encontrado.");
+                    mouseCurrentProp = mouseType.GetProperty("current", BindingFlags.Public | BindingFlags.Static);
+                    rightButtonProp = mouseType.GetProperty("rightButton", BindingFlags.Public | BindingFlags.Instance);
+                    deltaProp = mouseType.GetProperty("delta", BindingFlags.Public | BindingFlags.Instance);
                 }
+
+                Logger.LogInfo("[MonkeFlightMod] Input System (Keyboard + Mouse) inicializado. kb=" + (keyboardType != null) + ", mouse=" + (mouseType != null));
             }
             catch (Exception ex)
             {
@@ -166,6 +201,13 @@ namespace MonkeFlightMod
             InitInputSystem();
             if (keyboardCurrentProp == null) return null;
             return keyboardCurrentProp.GetValue(null, null);
+        }
+
+        private object GetCurrentMouse()
+        {
+            InitInputSystem();
+            if (mouseCurrentProp == null) return null;
+            return mouseCurrentProp.GetValue(null, null);
         }
 
         private bool IsF3PressedThisFrame()
@@ -202,9 +244,47 @@ namespace MonkeFlightMod
             return (bool)isPressedProp.GetValue(keyControl, null);
         }
 
+        private bool IsRightMousePressed()
+        {
+            object mouse = GetCurrentMouse();
+            if (mouse == null || rightButtonProp == null) return false;
+
+            object btn = rightButtonProp.GetValue(mouse, null);
+            if (btn == null) return false;
+
+            if (isPressedProp == null)
+            {
+                isPressedProp = btn.GetType().GetProperty("isPressed", BindingFlags.Public | BindingFlags.Instance);
+            }
+
+            if (isPressedProp == null) return false;
+            return (bool)isPressedProp.GetValue(btn, null);
+        }
+
+        private Vector2 ReadMouseDelta()
+        {
+            object mouse = GetCurrentMouse();
+            if (mouse == null || deltaProp == null) return Vector2.zero;
+
+            object deltaControl = deltaProp.GetValue(mouse, null);
+            if (deltaControl == null) return Vector2.zero;
+
+            if (readVector2Method == null)
+            {
+                readVector2Method = deltaControl.GetType().GetMethod("ReadValue", BindingFlags.Public | BindingFlags.Instance);
+            }
+
+            if (readVector2Method == null) return Vector2.zero;
+            object val = readVector2Method.Invoke(deltaControl, null);
+            return val is Vector2 ? (Vector2)val : Vector2.zero;
+        }
+
         private void OnGUI()
         {
             if (!menuOpen) return;
+
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
 
             if (!loggedFirstGui)
             {
@@ -269,9 +349,10 @@ namespace MonkeFlightMod
                 Logger.LogInfo("[MonkeFlightMod] Plataformas toggled: " + platformsEnabled);
             }
             GUILayout.Space(4f);
-            if (GUILayout.Button("WASD (Teclado): " + (wasdEnabled ? "ON" : "OFF"), buttonStyle))
+            if (GUILayout.Button("WASD + Camera: " + (wasdEnabled ? "ON" : "OFF"), buttonStyle))
             {
                 wasdEnabled = !wasdEnabled;
+                cameraAnglesInitialized = false;
                 Logger.LogInfo("[MonkeFlightMod] WASD toggled: " + wasdEnabled);
             }
             GUI.enabled = true;
@@ -279,7 +360,7 @@ namespace MonkeFlightMod
             GUILayout.Space(10f);
             GUILayout.Label("Fly: botao A (direito) + analogicos.", labelStyle);
             GUILayout.Label("Plataformas: gatilho (Trigger) esq/dir.", labelStyle);
-            GUILayout.Label("WASD: W/A/S/D + Space (sobe) + Ctrl (desce).", labelStyle);
+            GUILayout.Label("WASD: W/A/S/D | Girar: Q/E ou Botao Direito Mouse.", labelStyle);
             GUILayout.EndVertical();
             GUI.DragWindow();
         }
@@ -312,13 +393,45 @@ namespace MonkeFlightMod
             body.velocity = Vector3.ClampMagnitude(velocity, FlightSpeed);
         }
 
-        private void ApplyWasd()
+        private void ApplyWasdAndCamera()
         {
             Transform root = GetPlayerRoot();
             Rigidbody body = GetPlayerBody();
-            if (root == null && body == null) return;
+            Camera mainCam = Camera.main;
+            Transform view = mainCam != null ? mainCam.transform : root;
+            if (root == null && body == null && view == null) return;
 
-            Transform view = Camera.main != null ? Camera.main.transform : null;
+            if (!cameraAnglesInitialized && view != null)
+            {
+                Vector3 euler = view.eulerAngles;
+                camYaw = euler.y;
+                camPitch = euler.x;
+                if (camPitch > 180f) camPitch -= 360f;
+                cameraAnglesInitialized = true;
+            }
+
+            float turnInput = 0f;
+            if (IsKeyPressed(qKeyProp)) turnInput -= 1f;
+            if (IsKeyPressed(eKeyProp)) turnInput += 1f;
+
+            if (Mathf.Abs(turnInput) > 0.01f)
+            {
+                camYaw += turnInput * KeyTurnSpeed * Time.deltaTime;
+            }
+
+            if (IsRightMousePressed())
+            {
+                Vector2 deltaMouse = ReadMouseDelta();
+                camYaw += deltaMouse.x * CameraLookSensitivity;
+                camPitch -= deltaMouse.y * CameraLookSensitivity;
+                camPitch = Mathf.Clamp(camPitch, -85f, 85f);
+            }
+
+            if (view != null)
+            {
+                view.rotation = Quaternion.Euler(camPitch, camYaw, 0f);
+            }
+
             Vector3 forward = view != null ? view.forward : Vector3.forward;
             Vector3 right = view != null ? view.right : Vector3.right;
             forward.y = 0f;
@@ -523,6 +636,7 @@ namespace MonkeFlightMod
             flyEnabled = false;
             platformsEnabled = false;
             wasdEnabled = false;
+            cameraAnglesInitialized = false;
             playerBody = null;
             playerRoot = null;
             nextPlayerLookup = 0f;

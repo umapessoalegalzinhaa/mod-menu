@@ -1,0 +1,60 @@
+name: Build Monke Flight Mod
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Find project directory
+        id: working-dir
+        uses: Gorilla-Tag-Modding-Group/gorilla-tag-build-tools/actions/working-dir@main
+
+      - name: Download Gorilla Tag and BepInEx reference libraries
+        uses: Gorilla-Tag-Modding-Group/gorilla-tag-build-tools/actions/setup@main
+        with:
+          working-dir: ${{ steps.working-dir.outputs.dir }}
+
+      - name: Download Utilla reference
+        uses: Gorilla-Tag-Modding-Group/gorilla-tag-build-tools/actions/deps/legoandmars/Utilla@main
+        with:
+          output-dir: ${{ steps.working-dir.outputs.dir }}\Libs
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Compile DLL
+        shell: pwsh
+        run: dotnet build "${{ steps.working-dir.outputs.dir }}\MonkeFlightMod.csproj" --configuration Release
+
+      - name: Package DLL
+        shell: pwsh
+        run: |
+          $project = "${{ steps.working-dir.outputs.dir }}"
+          $dll = Join-Path $project "bin\Release\netstandard2.0\MonkeFlightMod.dll"
+          if (!(Test-Path $dll)) { throw "DLL not found: $dll" }
+          New-Item -ItemType Directory -Force -Path "release" | Out-Null
+          Copy-Item $dll "release\MonkeFlightMod.dll" -Force
+          Compress-Archive -Path "release\MonkeFlightMod.dll" -DestinationPath "MonkeFlightMod.zip" -Force
+
+      - name: Upload DLL and ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: MonkeFlightMod
+          path: |
+            release/MonkeFlightMod.dll
+            MonkeFlightMod.zip
+          if-no-files-found: error
+          retention-days: 30

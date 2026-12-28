@@ -187,12 +187,18 @@ namespace MonkeFlightMod
         }
 
         private bool IsKeyPressed(PropertyInfo keyProp)
-        {
-            object keyboard = GetCurrentKeyboard();
-            if (keyboard == null || keyProp == null) return false;
+{
+    object keyboard = GetCurrentKeyboard();
+    if (keyboard == null || keyProp == null) return false;
 
-            object keyControl = keyProp.GetValue(keyboard, null);
-            if (keyControl == null) return false;
+    object keyControl = keyProp.GetValue(keyboard, null);
+    if (keyControl == null) return false;
 
-            if (isPressedProp == null)
-            {
+    if (isPressedProp == null)
+    {
+        isPressedProp = keyControl.GetType().GetProperty("isPressed", BindingFlags.Public | BindingFlags.Instance);
+    }
+
+    if (isPressedProp == null) return false;
+    return (bool)isPressedProp.GetValue(keyControl, null);
+}
